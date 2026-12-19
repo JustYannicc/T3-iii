@@ -4,6 +4,6 @@ An unofficial source fork of [T3 Code](https://github.com/pingdotgg/t3code) for 
 
 The goal is to use existing provider, usage, MCP and automation interfaces with iii while keeping ordinary T3 configurations working. Integration is in progress. No binaries or hosted services are distributed here.
 
-See the [upstream documentation](UPSTREAM.md) for the original project and its development setup. Downloads, hosted services and package names in that document belong to upstream.
+See the [upstream documentation](UPSTREAM.md) for the original project and its development setup. Downloads, hosted services and package names in that document belong to upstream. [Syncing upstream](SYNCING.md) covers how this fork takes upstream changes and how to roll one back.
 
 [MIT license](LICENSE) · [Upstream trademark policy](TRADEMARK.md)
