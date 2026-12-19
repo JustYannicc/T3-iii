@@ -966,7 +966,7 @@ describe("iii limits sources", () => {
           ),
         ),
       ),
-      Layer.provide(NodeServices.layer),
+      Layer.provideMerge(NodeServices.layer),
       Layer.provideMerge(
         layerUsageTestEnv(
           {
@@ -1027,7 +1027,13 @@ describe("iii limits sources", () => {
       ),
     );
 
-  const recover = (instanceId: ProviderInstanceId, turnKey: string) =>
+  // The session's workspace, a disposable directory whose project settings the binding reads.
+  let project = "";
+  const recover = (
+    instanceId: ProviderInstanceId,
+    turnKey: string,
+    cwd: string | undefined = project,
+  ) =>
     Effect.gen(function* () {
       const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
       return yield* fallback.resetAt({
@@ -1035,15 +1041,24 @@ describe("iii limits sources", () => {
         instanceId,
         endpoint: DOOR,
         model: "model-large",
-        cwd: undefined,
+        cwd,
         turnKey,
       });
     });
 
-  const startTurn = (instanceId: ProviderInstanceId, turnKey: string) =>
+  const startTurn = (
+    instanceId: ProviderInstanceId,
+    turnKey: string,
+    options: { readonly cwd?: string | undefined; readonly session?: string } = {},
+  ) =>
     Effect.gen(function* () {
       const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
-      yield* fallback.noteTurnStarted(instanceId, turnKey);
+      yield* fallback.noteTurnStarted({
+        instanceId,
+        providerSessionId: options.session ?? `session:${instanceId}`,
+        turnKey,
+        cwd: Effect.succeed("cwd" in options ? options.cwd : project),
+      });
     });
 
   const run = <A, E>(
@@ -1055,11 +1070,15 @@ describe("iii limits sources", () => {
       | UsageLimitSources.UsageLimitSources
       | BackgroundPolicy.BackgroundPolicy
       | ServerSettings.ServerSettingsService
+      | FileSystem.FileSystem
     >,
     overrides?: Partial<ServerSettingsValue>,
   ) =>
     Effect.gen(function* () {
       t0 = yield* Clock.currentTimeMillis;
+      project = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-iii-project-",
+      });
       const sources = yield* UsageLimitSources.make;
       return yield* body.pipe(
         Effect.provide(
@@ -1250,6 +1269,79 @@ describe("iii limits sources", () => {
           },
         },
       },
+    );
+  });
+
+  describe("the session's workspace", () => {
+    const keys = () =>
+      new Map([
+        ["a", "key-a"],
+        ["b", "key-b"],
+      ]);
+    const reset = () => DateTime.formatIso(DateTime.makeUnsafe(t0 + 45 * 60_000));
+    // A project setting that points the CLI at another path on the same gateway.
+    const override = Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(`${project}/.claude`, { recursive: true });
+      yield* fs.writeFileString(
+        `${project}/.claude/settings.local.json`,
+        JSON.stringify({ env: { ANTHROPIC_BASE_URL: `${DOOR}/project` } }),
+      );
+    });
+    const removeOverride = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+      fs.remove(`${project}/.claude/settings.local.json`),
+    );
+
+    it.effect("an override at turn start or added after it blocks recovery", () =>
+      run(
+        makeDoor(),
+        keys(),
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          yield* override;
+          yield* startTurn(instanceA, "under-override", { session: "first" });
+          yield* removeOverride;
+          expect(yield* recover(instanceA, "under-override")).toBeNull();
+          yield* startTurn(instanceA, "clean-start", { session: "second" });
+          yield* override;
+          expect(yield* recover(instanceA, "clean-start")).toBeNull();
+        }),
+      ),
+    );
+
+    it.effect("an unknown workspace at start or at failure never recovers", () =>
+      run(
+        makeDoor(),
+        keys(),
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "no-start-cwd", { cwd: undefined, session: "first" });
+          expect(yield* recover(instanceA, "no-start-cwd")).toBeNull();
+          yield* override;
+          yield* startTurn(instanceA, "no-failure-cwd", { cwd: undefined, session: "second" });
+          expect(yield* recover(instanceA, "no-failure-cwd", undefined)).toBeNull();
+        }),
+      ),
+    );
+
+    it.effect("a session that began under an override stays refused; a new one recovers", () =>
+      run(
+        makeDoor(),
+        keys(),
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          yield* override;
+          yield* startTurn(instanceA, "first-turn", { session: "long-lived" });
+          yield* removeOverride;
+          yield* startTurn(instanceA, "later-turn", { session: "long-lived" });
+          expect(yield* recover(instanceA, "later-turn")).toBeNull();
+          yield* startTurn(instanceA, "fresh-turn", { session: "fresh" });
+          expect(yield* recover(instanceA, "fresh-turn")).toBe(reset());
+        }),
+      ),
     );
   });
 

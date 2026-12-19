@@ -41,6 +41,7 @@ import {
   makeIiiRecovery,
   type IiiBoundReading,
   type IiiRecoveryInput,
+  type IiiTurnStart,
 } from "./iiiLimitsSource.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
@@ -522,10 +523,7 @@ export const usageLimitTurnKey = (providerSessionId: string, providerTurnId: str
 
 export class UsageLimitResetFallback extends Context.Reference<{
   /** Records the credential binding a turn starts under, so recovery can prove it unchanged. */
-  readonly noteTurnStarted: (
-    instanceId: ProviderInstanceId,
-    turnKey: string,
-  ) => Effect.Effect<void>;
+  readonly noteTurnStarted: (start: IiiTurnStart) => Effect.Effect<void>;
   readonly forgetTurn: (turnKey: string) => Effect.Effect<void>;
   readonly resetAt: (input: UsageLimitResetInput) => Effect.Effect<string | null>;
 }>("t3/usage/UsageLimitResetFallback", {

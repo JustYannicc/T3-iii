@@ -298,6 +298,14 @@ export const layer: Layer.Layer<
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const usageLimitResets = yield* UsageLimitResetFallback;
+    const providerSessionCwd = (threadId: ThreadId, providerSessionId: ProviderSessionId) =>
+      projections.getThreadRecords(threadId, ["providerSessions"]).pipe(
+        Effect.map(
+          ({ providerSessions }) =>
+            providerSessions.find((session) => session.id === providerSessionId)?.cwd,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
 
@@ -704,10 +712,15 @@ export const layer: Layer.Layer<
             case "provider_turn.updated":
               if (yield* repeatsEndedRootTurn(input, input.event)) return [];
               if (!isEndedProviderTurn(input.event.providerTurn.status)) {
-                yield* usageLimitResets.noteTurnStarted(
-                  input.providerInstanceId,
-                  usageLimitTurnKey(input.providerSessionId, input.event.providerTurn.id),
-                );
+                yield* usageLimitResets.noteTurnStarted({
+                  instanceId: input.providerInstanceId,
+                  providerSessionId: input.providerSessionId,
+                  turnKey: usageLimitTurnKey(input.providerSessionId, input.event.providerTurn.id),
+                  cwd: providerSessionCwd(
+                    input.event.threadId ?? input.threadId,
+                    input.providerSessionId,
+                  ),
+                });
               }
               return [
                 ...(isEndedProviderTurn(input.event.providerTurn.status)
@@ -890,18 +903,13 @@ export const layer: Layer.Layer<
                           : yield* projections.getThreadRecords(input.threadId, ["runs"], {
                               runIds: [input.runId],
                             });
-                      // Where the session runs; without it an iii-bound instance gives up recovery.
-                      const { providerSessions } = yield* projections
-                        .getThreadRecords(input.threadId, ["providerSessions"])
-                        .pipe(Effect.orElseSucceed(() => ({ providerSessions: [] })));
                       return {
                         model: (
                           runs[0]?.modelSelection ??
                           (yield* projections.getThread(input.threadId)).modelSelection
                         ).model,
-                        cwd: providerSessions.find(
-                          (session) => session.id === input.providerSessionId,
-                        )?.cwd,
+                        // Without it an iii-bound instance gives up recovery.
+                        cwd: yield* providerSessionCwd(input.threadId, input.providerSessionId),
                       };
                     }).pipe(
                       Effect.orElseSucceed(() => ({ model: null, cwd: undefined })),

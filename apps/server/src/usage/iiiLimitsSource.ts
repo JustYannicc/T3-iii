@@ -255,6 +255,14 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
   return { read, prune, readings };
 });
 
+export interface IiiTurnStart {
+  readonly instanceId: ProviderInstanceId;
+  readonly providerSessionId: string;
+  readonly turnKey: string;
+  /** Where the session runs; read only for instances bound to an iii source. */
+  readonly cwd: Effect.Effect<string | undefined>;
+}
+
 export interface IiiRecoveryInput {
   readonly driver: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
@@ -267,6 +275,15 @@ export interface IiiRecoveryInput {
 }
 
 const MAX_TRACKED_TURNS = 256;
+const MAX_TRACKED_SESSIONS = 4096;
+
+const setCapped = <V>(map: Map<string, V>, key: string, value: V, cap: number) => {
+  map.set(key, value);
+  for (const oldest of map.keys()) {
+    if (map.size <= cap) break;
+    map.delete(oldest);
+  }
+};
 
 /**
  * Recovery for instances bound to an iii source. A turn's binding is recorded when it starts and
@@ -282,29 +299,47 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
   const binding = yield* ClientBinding.UsageLimitClientBinding;
   // The fingerprint each tracked turn started under; null when no binding could be proven.
   const turns = new Map<string, string | null>();
+  // Claude reads its settings when a session spawns, so a session keeps the proof of its first
+  // turn: one that started under an override stays refused even after the override is gone.
+  const sessions = new Map<string, string | null>();
 
   const boundClient = (instanceId: ProviderInstanceId, cwd?: string) =>
     binding
       .resolve(instanceId, { cwd })
       .pipe(Effect.map((bound) => (bound._tag === "Bound" ? bound.client : null)));
 
+  // A binding proven for the session's own workspace, whose project settings the CLI reads too.
+  const workspaceFingerprint = (instanceId: ProviderInstanceId, cwd: string | undefined) =>
+    cwd === undefined
+      ? Effect.succeed(null)
+      : boundClient(instanceId, cwd).pipe(
+          Effect.map((client) => client?.fingerprint ?? null),
+          Effect.timeout("2 seconds"),
+          Effect.orElseSucceed(() => null),
+        );
+
   // Runs for every running-turn update, so it stays untraced and returns early.
-  const noteTurnStarted = Effect.fnUntraced(function* (
-    instanceId: ProviderInstanceId,
-    turnKey: string,
-  ) {
-    if (turns.has(turnKey) || !(yield* sources.iiiReadings(instanceId)).bound) return;
-    // Read now, not later in a fork, so a key changed after the turn began cannot pass as its own.
-    const fingerprint = yield* boundClient(instanceId).pipe(
-      Effect.map((client) => client?.fingerprint ?? null),
-      Effect.timeout("2 seconds"),
-      Effect.orElseSucceed(() => null),
-    );
-    turns.set(turnKey, fingerprint);
-    for (const key of turns.keys()) {
-      if (turns.size <= MAX_TRACKED_TURNS) break;
-      turns.delete(key);
+  const noteTurnStarted = Effect.fnUntraced(function* (start: IiiTurnStart) {
+    if (turns.has(start.turnKey) || !(yield* sources.iiiReadings(start.instanceId)).bound) {
+      return;
     }
+    // Read now, not later in a fork, so a key changed after the turn began cannot pass as its own.
+    const cwd = yield* start.cwd.pipe(
+      Effect.timeout("2 seconds"),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const fingerprint = yield* workspaceFingerprint(start.instanceId, cwd);
+    const sessionKey = `${start.instanceId}\u0000${start.providerSessionId}`;
+    if (!sessions.has(sessionKey)) {
+      setCapped(sessions, sessionKey, fingerprint, MAX_TRACKED_SESSIONS);
+    }
+    const sessionFingerprint = sessions.get(sessionKey);
+    setCapped(
+      turns,
+      start.turnKey,
+      sessionFingerprint !== null && sessionFingerprint === fingerprint ? fingerprint : null,
+      MAX_TRACKED_TURNS,
+    );
   });
 
   const takeTurn = (turnKey: string) =>
@@ -318,7 +353,8 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
     input: IiiRecoveryInput,
     startedWith: string | null | undefined,
   ) {
-    if (startedWith === undefined || startedWith === null) return null;
+    // Without the session's workspace its project settings are unknown, so nothing is proven.
+    if (startedWith === undefined || startedWith === null || input.cwd === undefined) return null;
     // Recovery runs inline while a failed turn is ingested, so a slow secret read gives up.
     const client = yield* boundClient(input.instanceId, input.cwd).pipe(
       Effect.timeout("2 seconds"),
