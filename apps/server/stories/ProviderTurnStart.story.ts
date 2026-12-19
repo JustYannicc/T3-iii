@@ -563,7 +563,7 @@ describe("Spec: Dispatch priority follows the run that started the work", () => 
             source: { kind: "command" as const },
             outcome: "completed" as const,
             summary: "Command finished",
-            ...(named && started !== undefined ? { originRunId: started.id } : {}),
+            originRunId: named && started !== undefined ? started.id : null,
           },
           dispatchMode: { type: "queue_after_active" as const },
           createdBy: "agent" as const,

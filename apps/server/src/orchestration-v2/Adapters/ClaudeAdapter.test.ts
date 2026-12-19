@@ -11142,7 +11142,7 @@ describe("dispatch priority", () => {
       assert.isDefined(offered.notification);
       assert.equal(
         offered.notification?.originRunId,
-        c.origin === undefined ? undefined : runs[c.origin - 1],
+        c.origin === undefined ? null : runs[c.origin - 1],
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );

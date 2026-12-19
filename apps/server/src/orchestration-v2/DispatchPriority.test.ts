@@ -247,7 +247,7 @@ describe("resolveDispatchPriority", () => {
       });
       const wake = (
         source: NonNullable<Message["notification"]>["source"],
-        originRunId?: RunId,
+        originRunId?: RunId | null,
       ) => ({
         createdBy: "agent" as const,
         creationSource: "provider" as const,
@@ -273,8 +273,8 @@ describe("resolveDispatchPriority", () => {
         ["an answer recorded before responders were", answer("older-record"), "normal"],
         ["an answer to a question with no record", answer("missing"), "normal"],
         ["a command wake naming the schedule", wake({ kind: "command" }, asked.id), "normal"],
-        ["a command wake naming no run", wake({ kind: "command" }), "normal"],
-        ["a mixed wake", wake({ kind: "background_task" }), "normal"],
+        ["a command wake naming no run", wake({ kind: "command" }, null), "normal"],
+        ["a mixed wake", wake({ kind: "background_task" }, null), "normal"],
         [
           "a subagent wake with no record",
           wake({ kind: "subagent", childThreadId: ThreadId.make("unknown") }),
@@ -308,19 +308,20 @@ describe("resolveDispatchPriority", () => {
         assert.strictEqual(yield* priorityOf(human, addRun(human, 3, message)), expected, name);
       }
 
-      // The server's own notices keep following the thread rather than turning normal.
-      const noticed = thread("noticed");
-      addRun(noticed, 1, { createdBy: "user", creationSource: "web" });
-      const notice = addRun(noticed, 2, {
-        createdBy: "agent",
-        creationSource: "server",
-        notification: {
-          source: { kind: "system", launchedThreadId: ThreadId.make("launched") },
-          outcome: "completed",
-          summary: "Launched thread finished",
-        },
-      });
-      assert.strictEqual(yield* priorityOf(noticed, notice), "high");
+      // The server's own notices name no origin and keep following the thread.
+      for (const source of [
+        { kind: "system" as const, launchedThreadId: ThreadId.make("launched") },
+        { kind: "background_task" as const },
+      ]) {
+        const noticed = thread(`noticed-${source.kind}`);
+        addRun(noticed, 1, { createdBy: "user", creationSource: "web" });
+        const notice = addRun(noticed, 2, {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: { source, outcome: "completed", summary: "Server notice" },
+        });
+        assert.strictEqual(yield* priorityOf(noticed, notice), "high", source.kind);
+      }
     }),
   );
 

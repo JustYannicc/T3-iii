@@ -1706,8 +1706,11 @@ export type OrchestrationV2NotificationSource = typeof OrchestrationV2Notificati
 export const OrchestrationV2Notification = Schema.Struct({
   source: OrchestrationV2NotificationSource,
   sourceRunId: Schema.optional(RunId),
-  /** The run whose turn started the reported work, when the provider knows it. Read only for dispatch priority. */
-  originRunId: Schema.optional(RunId),
+  /**
+   * The run whose turn started the reported work; null when a provider reported work it cannot
+   * trace to one run. Read only for dispatch priority.
+   */
+  originRunId: Schema.optional(Schema.NullOr(RunId)),
   outcome: OrchestrationV2NotificationOutcome,
   summary: TrimmedNonEmptyString,
   detail: Schema.optional(Schema.String),

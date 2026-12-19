@@ -7150,6 +7150,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
           const runId =
             launchedIn ??
+            (yield* Ref.get(wakeReportsByNativeThread)).reports.get(nativeThreadId)?.get(taskId)
+              ?.runId ??
             (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId)?.task.runId ??
             undefined;
           yield* Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => ({
@@ -12128,14 +12130,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? [{ kind: "monitor", outcome: "updated" }]
               : reported.map((entry) => entry.report),
           );
-          // Only work that all started in one known run names it; mixed or unknown work names none.
-          const originRunId = reported[0]?.runId;
+          // Only work that all started in one known run names it; mixed or unknown work is untraced.
+          const firstRunId = reported[0]?.runId;
+          const originRunId =
+            firstRunId !== undefined && reported.every((entry) => entry.runId === firstRunId)
+              ? firstRunId
+              : null;
           const notification =
-            reportedNotification === null ||
-            originRunId === undefined ||
-            reported.some((entry) => entry.runId !== originRunId)
-              ? reportedNotification
-              : { ...reportedNotification, originRunId };
+            reportedNotification === null ? null : { ...reportedNotification, originRunId };
           yield* Effect.logInfo("orchestration-v2.claude-wake-turn-detected", {
             providerSessionId: input.providerSessionId,
             threadId: route.threadId,
