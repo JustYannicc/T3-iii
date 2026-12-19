@@ -339,7 +339,7 @@ export const make = Effect.gen(function* () {
         },
         { concurrency: "unbounded" },
       );
-      yield* iii.prune(settings);
+      if (settings) yield* iii.prune(settings);
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
     },
     refreshLock.withPermits(1),
@@ -461,10 +461,10 @@ export const make = Effect.gen(function* () {
   yield* refresh.pipe(Effect.forkScoped);
 
   const iiiReadings = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
-    const settings = yield* settingsService.getSettings.pipe(
-      Effect.orElseSucceed((): ServerSettings | null => null),
-    );
-    return yield* iii.readings(settings, instanceId);
+    const settings = yield* settingsService.getSettings.pipe(Effect.option);
+    // Unreadable settings could hide a binding, so recovery gives up rather than use a hub.
+    if (settings._tag === "None") return { bound: true, readings: [] };
+    return yield* iii.readings(settings.value, instanceId);
   });
 
   return {

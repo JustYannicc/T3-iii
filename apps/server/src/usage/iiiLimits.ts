@@ -21,7 +21,7 @@ const IiiDisplayWindow = Schema.Struct({
   modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   effectiveUsedPercent: Schema.NullOr(Schema.Number),
   weighting: Schema.String,
-  effectiveResetsAt: Schema.optional(IsoDateTime),
+  effectiveResetsAt: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 type IiiDisplayWindow = typeof IiiDisplayWindow.Type;
 

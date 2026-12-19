@@ -1,5 +1,6 @@
 import {
   ClaudeSettings,
+  resolveProviderInstanceEnabled,
   type ProviderInstanceEnvironment,
   type ProviderInstanceId,
   type ResolvedProviderInstanceEnvironment,
@@ -58,7 +59,9 @@ export const layer = Layer.effect(
       if (settings._tag === "None") return refused("Could not read settings.");
       const entry = settings.value.providerInstances[instanceId];
       if (!entry) return refused("The bound provider instance has no explicit configuration.");
-      if (entry.enabled === false) return refused("The bound provider instance is turned off.");
+      if (!resolveProviderInstanceEnabled(entry)) {
+        return refused("The bound provider instance is turned off.");
+      }
       if (entry.driver !== "claudeAgent") {
         return refused("Only Claude instances can be bound to an iii limits source so far.");
       }

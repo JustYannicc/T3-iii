@@ -1149,33 +1149,36 @@ describe("iii limits sources", () => {
     );
   });
 
-  it.effect("a key rotated after the turn started, or during a read, never recovers", () => {
-    const door = makeDoor();
-    const keys = new Map([
-      ["a", "key-a"],
-      ["b", "key-b"],
-    ]);
-    return run(
-      door,
-      keys,
-      Effect.gen(function* () {
-        const sources = yield* UsageLimitSources.UsageLimitSources;
-        yield* sources.refresh;
-        yield* startTurn(instanceA, "old-turn");
-        keys.set("a", "key-a2");
-        expect(yield* recover(instanceA, "old-turn")).toBeNull();
-        // The door refuses the new key, so only the reading taken with the old one is kept.
-        door.respond = (key) =>
-          key === "key-a2" ? new Response(null, { status: 401 }) : Response.json(doorAnswer(45));
-        yield* sources.refresh;
-        yield* startTurn(instanceA, "new-turn");
-        expect(yield* recover(instanceA, "new-turn")).toBeNull();
-        expect((yield* sources.current).find((source) => source.id === "iii-a")?.error).toBe(
-          "The iii gateway refused the instance's key.",
-        );
-      }),
-    );
-  });
+  it.effect(
+    "a key rotated after the turn started, or refused after rotation, never recovers",
+    () => {
+      const door = makeDoor();
+      const keys = new Map([
+        ["a", "key-a"],
+        ["b", "key-b"],
+      ]);
+      return run(
+        door,
+        keys,
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "old-turn");
+          keys.set("a", "key-a2");
+          expect(yield* recover(instanceA, "old-turn")).toBeNull();
+          // The door refuses the new key, so only the reading taken with the old one is kept.
+          door.respond = (key) =>
+            key === "key-a2" ? new Response(null, { status: 401 }) : Response.json(doorAnswer(45));
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "new-turn");
+          expect(yield* recover(instanceA, "new-turn")).toBeNull();
+          expect((yield* sources.current).find((source) => source.id === "iii-a")?.error).toBe(
+            "The iii gateway refused the instance's key.",
+          );
+        }),
+      );
+    },
+  );
 
   it.effect("waits out Retry-After and drops the answer it can no longer trust", () => {
     const door = makeDoor();
@@ -1394,6 +1397,9 @@ describe("iii limits sources", () => {
           const afterEdit = reads();
           expect(afterEdit).toBeGreaterThan(1);
           expect(yield* sourceState(sources)).toEqual({ error: undefined, bars: 1 });
+          // The first configuration's retry never fires.
+          yield* TestClock.adjust("40 seconds");
+          expect(reads()).toBe(afterEdit);
           door.respond = busy;
           yield* settings.updateSettings({
             usageLimitSources: { [sourceId]: { ...config, label: "Pool", enabled: false } },

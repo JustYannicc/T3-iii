@@ -19,7 +19,7 @@ When a Claude provider instance sends its requests through an iii gateway, T3 Co
 }
 ```
 
-The URL must be the instance's `ANTHROPIC_BASE_URL` followed by `/v1/iii/limits`, over HTTPS. Leave the source's token empty, because T3 Code sends the instance's key.
+The URL must be the instance's `ANTHROPIC_BASE_URL` followed by `/v1/iii/limits`, over HTTPS (plain HTTP only on this machine's loopback address). Leave the source's token empty, because T3 Code sends the instance's key.
 
 ## What to expect
 

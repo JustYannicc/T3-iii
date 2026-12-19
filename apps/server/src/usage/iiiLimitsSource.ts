@@ -42,6 +42,13 @@ export const isIiiSource = (config: UsageLimitSourceConfig) =>
 
 const MAX_ANSWER_BYTES = 1024 * 1024;
 
+// A wait the gateway asked for holds only for the configuration and key it was asked under.
+interface IiiBackoff {
+  readonly until: number;
+  readonly config: UsageLimitSourceConfig;
+  readonly fingerprint: string;
+}
+
 const readAnswer = Effect.fn("IiiLimitsSource.readAnswer")(function* (
   response: HttpClientResponse.HttpClientResponse,
 ) {
@@ -94,10 +101,7 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
   const clientBinding = yield* ClientBinding.UsageLimitClientBinding;
   const scope = yield* Effect.scope;
   const readingsRef = yield* Ref.make<ReadonlyMap<string, IiiBoundReading>>(new Map());
-  // A wait the gateway asked for holds only for the configuration it was asked under.
-  const backoffRef = yield* Ref.make<
-    ReadonlyMap<string, { readonly until: number; readonly config: UsageLimitSourceConfig }>
-  >(new Map());
+  const backoffRef = yield* Ref.make<ReadonlyMap<string, IiiBackoff>>(new Map());
   const retries = new Map<string, Fiber.Fiber<void>>();
 
   const setReading = (id: string, reading: IiiBoundReading | undefined) =>
@@ -107,7 +111,7 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
       else next.delete(id);
       return next;
     });
-  const setBackoff = (id: string, wait?: { until: number; config: UsageLimitSourceConfig }) =>
+  const setBackoff = (id: string, wait?: IiiBackoff) =>
     Ref.update(backoffRef, (backoff) => {
       const next = new Map(backoff);
       if (wait === undefined) next.delete(id);
@@ -134,19 +138,22 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
     if (!config.providerInstanceId) {
       return yield* fail("Bind this iii limits source to a provider instance.");
     }
-    const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const backoff = (yield* Ref.get(backoffRef)).get(id);
-    if (backoff !== undefined && !deps.sameConfig(backoff.config, config)) {
-      yield* setBackoff(id);
-      yield* cancelRetry(id);
-    } else if (backoff !== undefined && now < backoff.until) {
-      return (yield* deps.lastSnapshot(id)) ?? (yield* fail(NOT_READY));
-    }
     const binding = yield* clientBinding.resolve(config.providerInstanceId);
     if (binding._tag === "Refused") return yield* fail(binding.reason);
     const { client } = binding;
     if (normalizeIiiLimitsUrl(config.url) !== client.limitsUrl) {
       return yield* fail("The URL is not the limits URL of the bound instance's endpoint.");
+    }
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const backoff = (yield* Ref.get(backoffRef)).get(id);
+    if (
+      backoff !== undefined &&
+      (!deps.sameConfig(backoff.config, config) || backoff.fingerprint !== client.fingerprint)
+    ) {
+      yield* setBackoff(id);
+      yield* cancelRetry(id);
+    } else if (backoff !== undefined && now < backoff.until) {
+      return (yield* deps.lastSnapshot(id)) ?? (yield* fail(NOT_READY));
     }
     // This read supersedes a retry still waiting for the gateway.
     if (!options?.retry) yield* cancelRetry(id);
@@ -178,7 +185,7 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
         return yield* fail("Could not read the iii limits source.");
       }
       const wait = retryAfterMs(retryAfter, now);
-      yield* setBackoff(id, { until: now + wait, config });
+      yield* setBackoff(id, { until: now + wait, config, fingerprint: client.fingerprint });
       // A cold gateway answers 503 until its first reading; one timed retry lets the first
       // screen fill in. A retry that is refused again ends the wait until the next normal read.
       if (status === 503 && !options?.retry) {
@@ -312,7 +319,11 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
     startedWith: string | null | undefined,
   ) {
     if (startedWith === undefined || startedWith === null) return null;
-    const client = yield* boundClient(input.instanceId, input.cwd);
+    // Recovery runs inline while a failed turn is ingested, so a slow secret read gives up.
+    const client = yield* boundClient(input.instanceId, input.cwd).pipe(
+      Effect.timeout("2 seconds"),
+      Effect.orElseSucceed(() => null),
+    );
     if (
       client === null ||
       client.fingerprint !== startedWith ||
