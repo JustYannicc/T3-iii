@@ -526,11 +526,17 @@ export const usageLimitTurnKey = (providerSessionId: string, providerTurnId: str
 export class UsageLimitResetFallback extends Context.Reference<{
   /** Records the credential binding a turn starts under, so recovery can prove it unchanged. */
   readonly noteTurnStarted: (start: IiiTurnStart) => Effect.Effect<void>;
+  /** A provider process is about to spawn and will read its settings afresh. */
+  readonly noteProcessLaunch: (
+    instanceId: ProviderInstanceId,
+    providerSessionId: string,
+  ) => Effect.Effect<void>;
   readonly forgetTurn: (turnKey: string) => Effect.Effect<void>;
   readonly resetAt: (input: UsageLimitResetInput) => Effect.Effect<string | null>;
 }>("t3/usage/UsageLimitResetFallback", {
   defaultValue: () => ({
     noteTurnStarted: () => Effect.void,
+    noteProcessLaunch: () => Effect.void,
     forgetTurn: () => Effect.void,
     resetAt: () => Effect.succeed(null),
   }),
@@ -545,6 +551,7 @@ export const layerResetFallback = Layer.effect(
     const iii = yield* makeIiiRecovery({ refresh: sources.refresh, iiiReadings });
     return {
       noteTurnStarted: iii.noteTurnStarted,
+      noteProcessLaunch: iii.noteProcessLaunch,
       forgetTurn: iii.forgetTurn,
       resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* ({
         driver,

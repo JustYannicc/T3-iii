@@ -1036,7 +1036,7 @@ describe("iii limits sources", () => {
   const recover = (
     instanceId: ProviderInstanceId,
     turnKey: string,
-    cwd: string | undefined = project,
+    options: { readonly cwd?: string | undefined } = {},
   ) =>
     Effect.gen(function* () {
       const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
@@ -1045,7 +1045,7 @@ describe("iii limits sources", () => {
         instanceId,
         endpoint: DOOR,
         model: "model-large",
-        cwd,
+        cwd: "cwd" in options ? options.cwd : project,
         turnKey,
       });
     });
@@ -1296,23 +1296,40 @@ describe("iii limits sources", () => {
       fs.remove(`${project}/.claude/settings.local.json`),
     );
 
-    it.effect("an override at turn start or added after it blocks recovery", () =>
+    it.effect("an override added after the turn started blocks recovery", () =>
       run(
         makeDoor(),
         keys(),
         Effect.gen(function* () {
           const sources = yield* UsageLimitSources.UsageLimitSources;
           yield* sources.refresh;
-          yield* override;
-          yield* startTurn(instanceA, "under-override", { session: "first" });
-          yield* removeOverride;
-          expect(yield* recover(instanceA, "under-override")).toBeNull();
-          yield* startTurn(instanceA, "clean-start", { session: "second" });
+          yield* startTurn(instanceA, "clean-start");
           yield* override;
           expect(yield* recover(instanceA, "clean-start")).toBeNull();
         }),
       ),
     );
+
+    it.effect("a rotated key recovers again once the session's process relaunches", () => {
+      const rotating = keys();
+      return run(
+        makeDoor(),
+        rotating,
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "before", { session: "kept" });
+          rotating.set("a", "key-a2");
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "stale-process", { session: "kept" });
+          expect(yield* recover(instanceA, "stale-process")).toBeNull();
+          yield* fallback.noteProcessLaunch(instanceA, "kept");
+          yield* startTurn(instanceA, "after", { session: "kept" });
+          expect(yield* recover(instanceA, "after")).toBe(reset());
+        }),
+      );
+    });
 
     it.effect("an unknown workspace at start or at failure never recovers", () =>
       run(
@@ -1323,27 +1340,30 @@ describe("iii limits sources", () => {
           yield* sources.refresh;
           yield* startTurn(instanceA, "no-start-cwd", { cwd: undefined, session: "first" });
           expect(yield* recover(instanceA, "no-start-cwd")).toBeNull();
-          yield* override;
-          yield* startTurn(instanceA, "no-failure-cwd", { cwd: undefined, session: "second" });
-          expect(yield* recover(instanceA, "no-failure-cwd", undefined)).toBeNull();
+          yield* startTurn(instanceA, "no-failure-cwd", { session: "second" });
+          expect(yield* recover(instanceA, "no-failure-cwd", { cwd: undefined })).toBeNull();
         }),
       ),
     );
 
-    it.effect("a session that began under an override stays refused; a new one recovers", () =>
+    it.effect("a process that began under an override stays refused until a new one launches", () =>
       run(
         makeDoor(),
         keys(),
         Effect.gen(function* () {
           const sources = yield* UsageLimitSources.UsageLimitSources;
           yield* sources.refresh;
+          const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
           yield* override;
           yield* startTurn(instanceA, "first-turn", { session: "long-lived" });
           yield* removeOverride;
+          expect(yield* recover(instanceA, "first-turn")).toBeNull();
           yield* startTurn(instanceA, "later-turn", { session: "long-lived" });
           expect(yield* recover(instanceA, "later-turn")).toBeNull();
-          yield* startTurn(instanceA, "fresh-turn", { session: "fresh" });
-          expect(yield* recover(instanceA, "fresh-turn")).toBe(reset());
+          // The same provider session spawns a new process, which reads the settings as they are.
+          yield* fallback.noteProcessLaunch(instanceA, "long-lived");
+          yield* startTurn(instanceA, "relaunched-turn", { session: "long-lived" });
+          expect(yield* recover(instanceA, "relaunched-turn")).toBe(reset());
         }),
       ),
     );

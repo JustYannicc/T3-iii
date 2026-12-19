@@ -309,9 +309,12 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
   const binding = yield* ClientBinding.UsageLimitClientBinding;
   // The fingerprint each tracked turn started under; null when no binding could be proven.
   const turns = new Map<string, string | null>();
-  // Claude reads its settings when a session spawns, so a session keeps the proof of its first
-  // turn: one that started under an override stays refused even after the override is gone.
+  // Claude reads its settings when its process spawns, so each process keeps the proof of its
+  // first turn: one that started under an override stays refused even after the override is gone.
+  // A provider session outlives its processes, so a launch clears the entry.
   const sessions = new Map<string, string | null>();
+  const sessionKey = (instanceId: ProviderInstanceId, providerSessionId: string) =>
+    `${instanceId}\u0000${providerSessionId}`;
 
   const boundClient = (instanceId: ProviderInstanceId, cwd?: string) =>
     binding
@@ -319,14 +322,18 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
       .pipe(Effect.map((bound) => (bound._tag === "Bound" ? bound.client : null)));
 
   // A binding proven for the session's own workspace, whose project settings the CLI reads too.
+  // A fingerprint, null for a refusal, or undefined when the workspace or proof is unknown.
   const workspaceFingerprint = (instanceId: ProviderInstanceId, cwd: string | undefined) =>
     cwd === undefined
-      ? Effect.succeed(null)
+      ? Effect.undefined
       : boundClient(instanceId, cwd).pipe(
-          Effect.map((client) => client?.fingerprint ?? null),
+          Effect.map((client): string | null | undefined => client?.fingerprint ?? null),
           Effect.timeout("2 seconds"),
-          Effect.orElseSucceed(() => null),
+          Effect.orElseSucceed(() => undefined),
         );
+
+  const noteProcessLaunch = (instanceId: ProviderInstanceId, providerSessionId: string) =>
+    Effect.sync(() => void sessions.delete(sessionKey(instanceId, providerSessionId)));
 
   // Runs for every running-turn update, so it stays untraced and returns early.
   const noteTurnStarted = Effect.fnUntraced(function* (start: IiiTurnStart) {
@@ -339,15 +346,18 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
       Effect.orElseSucceed(() => undefined),
     );
     const fingerprint = yield* workspaceFingerprint(start.instanceId, cwd);
-    const sessionKey = `${start.instanceId}\u0000${start.providerSessionId}`;
-    if (!sessions.has(sessionKey)) {
-      setCapped(sessions, sessionKey, fingerprint, MAX_TRACKED_SESSIONS);
+    const key = sessionKey(start.instanceId, start.providerSessionId);
+    // Only a definite answer speaks for the process; an unknown one leaves the next turn to try.
+    if (!sessions.has(key) && fingerprint !== undefined) {
+      setCapped(sessions, key, fingerprint, MAX_TRACKED_SESSIONS);
     }
-    const sessionFingerprint = sessions.get(sessionKey);
+    const sessionFingerprint = sessions.get(key);
     setCapped(
       turns,
       start.turnKey,
-      sessionFingerprint !== null && sessionFingerprint === fingerprint ? fingerprint : null,
+      fingerprint !== undefined && fingerprint !== null && sessionFingerprint === fingerprint
+        ? fingerprint
+        : null,
       MAX_TRACKED_TURNS,
     );
   });
@@ -392,5 +402,5 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
 
   const forgetTurn = (turnKey: string) => Effect.asVoid(takeTurn(turnKey));
 
-  return { noteTurnStarted, takeTurn, forgetTurn, resetAt };
+  return { noteTurnStarted, noteProcessLaunch, takeTurn, forgetTurn, resetAt };
 });
