@@ -685,16 +685,6 @@ export const layer: Layer.Layer<
               ];
             }
             case "provider_session.updated":
-              // Claude reports these right before it spawns a process, which reads its settings anew.
-              if (
-                input.event.providerSession.startupPhase === "launch" ||
-                input.event.providerSession.startupPhase === "resume"
-              ) {
-                yield* usageLimitResets.noteProcessLaunch(
-                  input.providerInstanceId,
-                  input.providerSessionId,
-                );
-              }
               return [
                 yield* makeDomainEvent(input, {
                   type: "provider-session.updated",

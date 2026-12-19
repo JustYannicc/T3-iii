@@ -347,10 +347,9 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
     );
     const fingerprint = yield* workspaceFingerprint(start.instanceId, cwd);
     const key = sessionKey(start.instanceId, start.providerSessionId);
-    // Only a definite answer speaks for the process; an unknown one leaves the next turn to try.
-    if (!sessions.has(key) && fingerprint !== undefined) {
-      setCapped(sessions, key, fingerprint, MAX_TRACKED_SESSIONS);
-    }
+    // An unknown first answer refuses the process too: a later turn cannot vouch for settings the
+    // process may have read under an override. Its next launch tries again.
+    if (!sessions.has(key)) setCapped(sessions, key, fingerprint ?? null, MAX_TRACKED_SESSIONS);
     const sessionFingerprint = sessions.get(key);
     setCapped(
       turns,

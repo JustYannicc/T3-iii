@@ -1340,6 +1340,9 @@ describe("iii limits sources", () => {
           yield* sources.refresh;
           yield* startTurn(instanceA, "no-start-cwd", { cwd: undefined, session: "first" });
           expect(yield* recover(instanceA, "no-start-cwd")).toBeNull();
+          // A later turn of that process cannot vouch for what it read at first.
+          yield* startTurn(instanceA, "known-later", { session: "first" });
+          expect(yield* recover(instanceA, "known-later")).toBeNull();
           yield* startTurn(instanceA, "no-failure-cwd", { session: "second" });
           expect(yield* recover(instanceA, "no-failure-cwd", { cwd: undefined })).toBeNull();
         }),
