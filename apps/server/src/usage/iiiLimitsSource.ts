@@ -161,7 +161,8 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
     ) {
       yield* setBackoff(id);
       yield* cancelRetry(id);
-    } else if (backoff !== undefined && now < backoff.until) {
+    } else if (backoff !== undefined && options?.retry === undefined && now < backoff.until) {
+      // Only a normal read waits here: a retry's timer can wake a moment before the deadline.
       return (yield* deps.lastSnapshot(id)) ?? (yield* fail(NOT_READY));
     }
     // This read supersedes a retry still waiting for the gateway.
@@ -337,7 +338,11 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
 
   // Runs for every running-turn update, so it stays untraced and returns early.
   const noteTurnStarted = Effect.fnUntraced(function* (start: IiiTurnStart) {
-    if (turns.has(start.turnKey) || !(yield* sources.iiiReadings(start.instanceId)).bound) {
+    if (turns.has(start.turnKey)) return;
+    const key = sessionKey(start.instanceId, start.providerSessionId);
+    if (!(yield* sources.iiiReadings(start.instanceId)).bound) {
+      // A process first seen unbound was never proven, so binding the instance later cannot vouch for it.
+      if (!sessions.has(key)) setCapped(sessions, key, null, MAX_TRACKED_SESSIONS);
       return;
     }
     // Read now, not later in a fork, so a key changed after the turn began cannot pass as its own.
@@ -346,7 +351,6 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
       Effect.orElseSucceed(() => undefined),
     );
     const fingerprint = yield* workspaceFingerprint(start.instanceId, cwd);
-    const key = sessionKey(start.instanceId, start.providerSessionId);
     // An unknown first answer refuses the process too: a later turn cannot vouch for settings the
     // process may have read under an override. Its next launch tries again.
     if (!sessions.has(key)) setCapped(sessions, key, fingerprint ?? null, MAX_TRACKED_SESSIONS);

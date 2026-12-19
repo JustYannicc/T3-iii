@@ -1080,6 +1080,7 @@ describe("iii limits sources", () => {
   ) =>
     Effect.gen(function* () {
       t0 = yield* Clock.currentTimeMillis;
+      secretGate = Effect.void;
       project = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
         prefix: "t3-iii-project-",
       });
@@ -1309,6 +1310,38 @@ describe("iii limits sources", () => {
         }),
       ),
     );
+
+    it.effect("a process first seen before its instance was bound stays refused", () => {
+      const sourceId = UsageLimitSourceId.make("iii-a");
+      return run(
+        makeDoor(),
+        keys(),
+        Effect.gen(function* () {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
+          yield* startTurn(instanceA, "unbound-turn", { session: "early" });
+          yield* settings.updateSettings({
+            usageLimitSources: {
+              [sourceId]: {
+                kind: "http",
+                url: LIMITS,
+                managementKey: "",
+                enabled: true,
+                providerInstanceId: instanceA,
+              },
+            },
+          });
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "bound-turn", { session: "early" });
+          expect(yield* recover(instanceA, "bound-turn")).toBeNull();
+          yield* fallback.noteProcessLaunch(instanceA, "early");
+          yield* startTurn(instanceA, "relaunched", { session: "early" });
+          expect(yield* recover(instanceA, "relaunched")).toBe(reset());
+        }),
+        { usageLimitSources: {} },
+      );
+    });
 
     it.effect("a rotated key recovers again once the session's process relaunches", () => {
       const rotating = keys();
