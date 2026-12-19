@@ -1019,7 +1019,9 @@ describe("iii limits sources", () => {
             SecretResolver.SecretResolver.of({
               label: (provider) => Effect.succeed(provider),
               read: (references) =>
-                Effect.sync(() => references.map((reference) => keys.get(reference.reference))),
+                Effect.suspend(() => secretGate).pipe(
+                  Effect.as(references.map((reference) => keys.get(reference.reference))),
+                ),
               invalidate: () => Effect.void,
             }),
           ),
@@ -1029,6 +1031,8 @@ describe("iii limits sources", () => {
 
   // The session's workspace, a disposable directory whose project settings the binding reads.
   let project = "";
+  // Lets a test hold a read in the middle of proving its binding.
+  let secretGate: Effect.Effect<void> = Effect.void;
   const recover = (
     instanceId: ProviderInstanceId,
     turnKey: string,
@@ -1465,6 +1469,32 @@ describe("iii limits sources", () => {
           yield* sources.refresh;
           expect(reads()).toBe(3);
           expect(yield* sourceState(sources)).toEqual({ error: undefined, bars: 1 });
+        }),
+        coldSettings,
+      );
+    });
+
+    it.effect("a read that answers the wait first leaves the retry nothing to do", () => {
+      const door = makeDoor();
+      door.respond = busy;
+      return run(
+        door,
+        keys(),
+        Effect.gen(function* () {
+          const { sources, reads } = yield* start(door);
+          door.respond = () => Response.json(doorAnswer(45));
+          yield* TestClock.adjust("33 seconds");
+          // A normal refresh is still proving its binding when the retry wakes behind it.
+          const release = yield* Deferred.make<void>();
+          secretGate = Deferred.await(release);
+          const held = yield* Effect.forkChild(sources.refresh);
+          yield* TestClock.adjust("2 seconds");
+          secretGate = Effect.void;
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(held);
+          yield* published(sources, (state) => state.bars === 1);
+          yield* TestClock.adjust("1 minute");
+          expect(reads()).toBe(2);
         }),
         coldSettings,
       );

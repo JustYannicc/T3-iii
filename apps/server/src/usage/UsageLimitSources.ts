@@ -40,6 +40,7 @@ import {
   makeIiiLimitsSource,
   makeIiiRecovery,
   type IiiBoundReading,
+  type IiiBackoff,
   type IiiRecoveryInput,
   type IiiTurnStart,
 } from "./iiiLimitsSource.ts";
@@ -226,13 +227,13 @@ export const make = Effect.gen(function* () {
     lastSnapshot: (id) =>
       Effect.map(Ref.get(stateRef), (sources) => sources.find((source) => source.id === id)),
     sameConfig: samePlainValue,
-    retry: (id, config) => retryIiiSource(id, config),
+    retry: (id, config, scheduledFor) => retryIiiSource(id, config, scheduledFor),
   });
 
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
-    options?: { readonly retry?: boolean },
+    options?: { readonly retry?: IiiBackoff },
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const url = URL.parse(config.url);
@@ -353,13 +354,14 @@ export const make = Effect.gen(function* () {
   const retryIiiSource: (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
+    scheduledFor: IiiBackoff,
   ) => Effect.Effect<void> = Effect.fn("UsageLimitSources.retryIiiSource")(
-    function* (id: UsageLimitSourceId, config: UsageLimitSourceConfig) {
+    function* (id: UsageLimitSourceId, config: UsageLimitSourceConfig, scheduledFor: IiiBackoff) {
       if (!(yield* backgroundPolicy.shouldRunScopeWork({ type: "provider-status" }))) return;
       const settings = yield* settingsService.getSettings;
       const current = settings.usageLimitSources[id];
       if (!current?.enabled || !samePlainValue(current, config)) return;
-      const snapshot = yield* readSource(id, current, { retry: true });
+      const snapshot = yield* readSource(id, current, { retry: scheduledFor });
       const previous = yield* Ref.get(stateRef);
       yield* publish(previous.map((source) => (source.id === id ? snapshot : source)));
     },

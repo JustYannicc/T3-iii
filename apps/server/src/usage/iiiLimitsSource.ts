@@ -43,7 +43,7 @@ export const isIiiSource = (config: UsageLimitSourceConfig) =>
 const MAX_ANSWER_BYTES = 1024 * 1024;
 
 // A wait the gateway asked for holds only for the configuration and key it was asked under.
-interface IiiBackoff {
+export interface IiiBackoff {
   readonly until: number;
   readonly config: UsageLimitSourceConfig;
   readonly fingerprint: string;
@@ -95,7 +95,11 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
   readonly lastSnapshot: (id: string) => Effect.Effect<UsageLimitSourceSnapshot | undefined>;
   readonly sameConfig: (left: UsageLimitSourceConfig, right: UsageLimitSourceConfig) => boolean;
   /** Re-reads one source, serialized with refreshes, once its gateway said it would be ready. */
-  readonly retry: (id: UsageLimitSourceId, config: UsageLimitSourceConfig) => Effect.Effect<void>;
+  readonly retry: (
+    id: UsageLimitSourceId,
+    config: UsageLimitSourceConfig,
+    scheduledFor: IiiBackoff,
+  ) => Effect.Effect<void>;
 }) {
   const http = yield* HttpClient.HttpClient;
   const clientBinding = yield* ClientBinding.UsageLimitClientBinding;
@@ -128,7 +132,8 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
     base: Omit<UsageLimitSourceSnapshot, "accounts">,
-    options?: { readonly retry?: boolean },
+    /** A retry names the wait it was scheduled for. */
+    options?: { readonly retry?: IiiBackoff },
   ) {
     const fail = (error: string) =>
       setReading(id, undefined).pipe(Effect.as({ ...base, accounts: [], error }));
@@ -146,6 +151,10 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
     }
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const backoff = (yield* Ref.get(backoffRef)).get(id);
+    // A read since then answered or replaced the wait, so this retry has nothing left to do.
+    if (options?.retry !== undefined && backoff !== options.retry) {
+      return (yield* deps.lastSnapshot(id)) ?? (yield* fail(NOT_READY));
+    }
     if (
       backoff !== undefined &&
       (!deps.sameConfig(backoff.config, config) || backoff.fingerprint !== client.fingerprint)
@@ -185,13 +194,14 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
         return yield* fail("Could not read the iii limits source.");
       }
       const wait = retryAfterMs(retryAfter, now);
-      yield* setBackoff(id, { until: now + wait, config, fingerprint: client.fingerprint });
+      const scheduledFor = { until: now + wait, config, fingerprint: client.fingerprint };
+      yield* setBackoff(id, scheduledFor);
       // A cold gateway answers 503 until its first reading; one timed retry lets the first
       // screen fill in. A retry that is refused again ends the wait until the next normal read.
       if (status === 503 && !options?.retry) {
         const fiber = yield* Effect.sleep(wait).pipe(
           Effect.andThen(Effect.sync(() => retries.delete(id))),
-          Effect.andThen(deps.retry(id, config)),
+          Effect.andThen(deps.retry(id, config, scheduledFor)),
           Effect.forkIn(scope),
         );
         retries.set(id, fiber);
