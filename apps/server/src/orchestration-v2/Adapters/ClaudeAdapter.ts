@@ -7142,8 +7142,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           taskId: string,
           report: BackgroundWorkReport,
         ) {
+          const launchedIn = yield* Ref.modify(taskOriginRunIds, (current) => {
+            if (!current.has(taskId)) return [undefined, current] as const;
+            const updated = new Map(current);
+            updated.delete(taskId);
+            return [current.get(taskId), updated] as const;
+          });
           const runId =
-            (yield* Ref.get(taskOriginRunIds)).get(taskId) ??
+            launchedIn ??
             (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId)?.task.runId ??
             undefined;
           yield* Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => ({

@@ -293,9 +293,11 @@ describe("resolveDispatchPriority", () => {
       const human = thread("human");
       const prompted = addRun(human, 1, { createdBy: "user", creationSource: "web" });
       human.startedBy.set("child-of-person", prompted.id);
+      human.startedBy.set("asked-by-person", prompted.id);
       addRun(human, 2, scheduledMessage("scheduled"));
       const humanRows = [
         ["the person's command wake", wake({ kind: "command" }, prompted.id), "high"],
+        ["an answer recorded before responders were", answer("asked-by-person"), "high"],
         [
           "the person's subagent wake",
           wake({ kind: "subagent", childThreadId: ThreadId.make("child-of-person") }),
@@ -305,6 +307,20 @@ describe("resolveDispatchPriority", () => {
       for (const [name, message, expected] of humanRows) {
         assert.strictEqual(yield* priorityOf(human, addRun(human, 3, message)), expected, name);
       }
+
+      // The server's own notices keep following the thread rather than turning normal.
+      const noticed = thread("noticed");
+      addRun(noticed, 1, { createdBy: "user", creationSource: "web" });
+      const notice = addRun(noticed, 2, {
+        createdBy: "agent",
+        creationSource: "server",
+        notification: {
+          source: { kind: "system", launchedThreadId: ThreadId.make("launched") },
+          outcome: "completed",
+          summary: "Launched thread finished",
+        },
+      });
+      assert.strictEqual(yield* priorityOf(noticed, notice), "high");
     }),
   );
 

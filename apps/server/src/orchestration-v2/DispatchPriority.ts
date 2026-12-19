@@ -125,6 +125,12 @@ export const dispatchPriorityRecords = (
 // Orchestrator's id for the message an answer to a message-mode question sends.
 const ASYNC_ANSWER_PREFIX = "async-answer:";
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
+const UNTRACED_WORK_KINDS: ReadonlySet<string> = new Set([
+  "command",
+  "subagent",
+  "background_task",
+  "delegated_task",
+]);
 
 /** Where a turn's priority comes from: its own start, or the work that started it. */
 type DispatchOrigin =
@@ -196,8 +202,9 @@ const dispatchOrigin = (run: Run, message: Message | undefined): DispatchOrigin 
   }
   // The sender is in another environment, whose runs this one cannot read.
   if (message.linkedSender !== undefined) return { priority: "normal" };
-  // A wake that names no run, or several, must not borrow an unrelated earlier turn's priority.
-  if (message.notification !== undefined) return { priority: "normal" };
+  // Background or delegated work that names no run, or several, must not borrow an unrelated
+  // earlier turn's priority. The server's own notices keep following the thread.
+  if (source !== undefined && UNTRACED_WORK_KINDS.has(source.kind)) return { priority: "normal" };
   return { inheritPrevious: true };
 };
 

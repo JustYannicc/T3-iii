@@ -90,7 +90,7 @@ base_url = "https://gateway.example/v1"
 http_headers = { "X-Signalbox-Priority" = "normal" }
 ```
 
-T3 Code then sends `high` for turns you start yourself (including **Run now** and **Continue**) and `normal` for schedules, webhooks, workflows and pull request watches. Delegated tasks, retries and finished background work use the priority of the turn that started them, and background work T3 Code cannot trace to one turn is `normal`. Your answer to a question is `high`; an agent's answer keeps the priority of the turn that asked. Codex fixes a thread's headers when it loads the thread, so T3 Code reloads it between turns when the priority changes, never while a turn or background command is still running. A turn that starts during background work keeps the thread's previous priority. Any other value, such as `low`, and headers set through `env_http_headers` are sent unchanged.
+T3 Code then sends `high` for turns you start yourself (including **Run now** and **Continue**) and `normal` for schedules, webhooks, workflows and pull request watches. Delegated tasks, retries and finished background work use the priority of the turn that started them, and background work T3 Code cannot trace to one turn is `normal`. When your answer to a question starts a new turn, it is `high`; an agent's answer keeps the priority of the turn that asked. Codex fixes a thread's headers when it loads the thread, so T3 Code reloads it between turns when the priority changes, never while a turn or background command is still running. A turn that starts during background work keeps the thread's previous priority. Any other value, such as `low`, and headers set through `env_http_headers` are sent unchanged.
 
 ## OpenAI Chrome extension
 
