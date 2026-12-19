@@ -136,7 +136,7 @@ function claudeManagedSettingsPaths(
 }
 
 /** Claude Code settings files, lowest precedence first. */
-function claudeSettingsPaths(
+export function claudeSettingsPaths(
   path: Path.Path,
   configDirPath: string,
   cwd: string | undefined,
@@ -159,7 +159,7 @@ function claudeSettingsPaths(
 }
 
 // Untraced: skill discovery resolves every distinct plugin project path, too often for spans.
-const findRepositoryRoot = Effect.fnUntraced(function* (
+export const findRepositoryRoot = Effect.fnUntraced(function* (
   cwd: string,
 ): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -779,7 +779,7 @@ const discoverSyncedSkillRoot = Effect.fn("discoverSyncedSkillRoot")(function* (
   ];
 });
 
-const resolveClaudeConfigDirPath = Effect.fn("resolveClaudeConfigDirPath")(function* (
+export const resolveClaudeConfigDirPath = Effect.fn("resolveClaudeConfigDirPath")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   environment: NodeJS.ProcessEnv,
   cwd?: string,

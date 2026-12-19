@@ -1,4 +1,5 @@
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -565,6 +566,7 @@ export const layerWithOptions = (
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
+      const usageLimitResets = yield* UsageLimitResetFallback;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
@@ -3468,7 +3470,18 @@ export const layerWithOptions = (
               lastSessionStatus = event.providerSession.status;
               if (lastSessionStatus === "stopped") stoppedByProvider = true;
             }
+            // Claude reports these right before it spawns a process, which reads its settings anew.
+            const processLaunch =
+              event.type === "provider_session.updated" &&
+              (event.providerSession.startupPhase === "launch" ||
+                event.providerSession.startupPhase === "resume")
+                ? usageLimitResets.noteProcessLaunch(
+                    entry.runtime.instanceId,
+                    entry.runtime.providerSessionId,
+                  )
+                : Effect.void;
             return armRetryStall.pipe(
+              Effect.andThen(processLaunch),
               Effect.andThen(
                 event.type === "provider_session.updated"
                   ? persistProviderSessionUpdate(entry, event)

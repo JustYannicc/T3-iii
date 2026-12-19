@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { expect, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
 import {
   AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
@@ -20,10 +21,13 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -35,6 +39,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitClientBindingLive from "./UsageLimitClientBindingLive.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
@@ -494,7 +499,14 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     });
     const lookup = UsageLimitSources.UsageLimitResetFallback.pipe(
       Effect.flatMap((fallback) =>
-        fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", null),
+        fallback.resetAt({
+          driver: ProviderDriverKind.make("claudeAgent"),
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          endpoint: "http://hub.test",
+          model: null,
+          cwd: undefined,
+          turnKey: "session\u0000turn",
+        }),
       ),
       Effect.provide(
         UsageLimitSources.layerResetFallback.pipe(
@@ -880,3 +892,723 @@ it.effect(
     });
   },
 );
+
+describe("iii limits sources", () => {
+  // Times are relative to the test clock: moving it after the layers start would fire every
+  // background timer scheduled in between.
+  let t0 = 0;
+  const DOOR = "https://door.example";
+  const LIMITS = `${DOOR}/v1/iii/limits`;
+  const instanceA = ProviderInstanceId.make("pool-a");
+  const instanceB = ProviderInstanceId.make("pool-b");
+  const secret = (reference: string) => ({
+    provider: SecretProviderId.make("vault"),
+    reference,
+  });
+  const doorAnswer = (resetInMinutes: number | null) => ({
+    version: 1,
+    observedAt: DateTime.formatIso(DateTime.makeUnsafe(t0 - 5_000)),
+    freshUntil: DateTime.formatIso(DateTime.makeUnsafe(t0 + 85_000)),
+    complete: true,
+    pool: { available: resetInMinutes === null, resetsAt: null },
+    recovery: [
+      resetInMinutes === null
+        ? { modelIds: ["model-large"], state: "available", resetsAt: null }
+        : {
+            modelIds: ["model-large"],
+            state: "exhausted",
+            resetsAt: DateTime.formatIso(DateTime.makeUnsafe(t0 + resetInMinutes * 60_000)),
+          },
+    ],
+    display: {
+      windows: [
+        {
+          id: "five_hour",
+          label: "5h",
+          provider: "claude",
+          kind: "session",
+          constraint: "quota",
+          usedPercent: 40,
+          effectiveUsedPercent: resetInMinutes === null ? 40 : 100,
+          weighting: "assumed_equal",
+          observedAt: DateTime.formatIso(DateTime.makeUnsafe(t0 - 5_000)),
+        },
+      ],
+    },
+  });
+
+  interface Door {
+    readonly requests: Array<{ url: string; authorization: string | undefined }>;
+    respond: (key: string) => Response;
+  }
+
+  const makeDoor = (): Door => ({
+    requests: [],
+    respond: (key) => Response.json(doorAnswer(key === "key-b" ? 90 : 45)),
+  });
+
+  const layerIii = (
+    door: Door,
+    keys: Map<string, string>,
+    overrides: Partial<ServerSettingsValue> = {},
+  ) =>
+    UsageLimitClientBindingLive.layer.pipe(
+      // A Claude home in a temp dir keeps the proof off the machine's own settings files, and
+      // Windows without ProgramFiles has no managed settings.
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(HostProcess.Platform, "win32"),
+          Layer.effect(
+            HostProcess.HomeDirectory,
+            Effect.flatMap(FileSystem.FileSystem, (fs) =>
+              fs.makeTempDirectoryScoped({ prefix: "t3-iii-home-" }),
+            ),
+          ),
+        ),
+      ),
+      Layer.provideMerge(NodeServices.layer),
+      Layer.provideMerge(
+        layerUsageTestEnv(
+          {
+            providerInstances: {
+              [instanceA]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                environment: [
+                  { name: "ANTHROPIC_BASE_URL", value: DOOR, sensitive: false },
+                  { name: "ANTHROPIC_AUTH_TOKEN", value: secret("a"), sensitive: true },
+                ],
+              },
+              [instanceB]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                environment: [
+                  { name: "ANTHROPIC_BASE_URL", value: DOOR, sensitive: false },
+                  { name: "ANTHROPIC_AUTH_TOKEN", value: secret("b"), sensitive: true },
+                ],
+              },
+            },
+            usageLimitSources: {
+              [UsageLimitSourceId.make("iii-a")]: {
+                kind: "http",
+                url: LIMITS,
+                managementKey: "",
+                enabled: true,
+                providerInstanceId: instanceA,
+              },
+              [UsageLimitSourceId.make("iii-b")]: {
+                kind: "http",
+                url: LIMITS,
+                managementKey: "",
+                enabled: true,
+                providerInstanceId: instanceB,
+              },
+            },
+            ...overrides,
+          },
+          HttpClient.make((request, url) =>
+            Effect.sync(() => {
+              const authorization = request.headers.authorization;
+              door.requests.push({ url: url.href, authorization });
+              return HttpClientResponse.fromWeb(
+                request,
+                door.respond(authorization?.replace(/^Bearer /, "") ?? ""),
+              );
+            }),
+          ),
+          Layer.succeed(
+            SecretResolver.SecretResolver,
+            SecretResolver.SecretResolver.of({
+              label: (provider) => Effect.succeed(provider),
+              read: (references) =>
+                Effect.suspend(() => secretGate).pipe(
+                  Effect.as(references.map((reference) => keys.get(reference.reference))),
+                ),
+              invalidate: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+    );
+
+  // The session's workspace, a disposable directory whose project settings the binding reads.
+  let project = "";
+  // Lets a test hold a read in the middle of proving its binding.
+  let secretGate: Effect.Effect<void> = Effect.void;
+  const recover = (
+    instanceId: ProviderInstanceId,
+    turnKey: string,
+    options: { readonly cwd?: string | undefined } = {},
+  ) =>
+    Effect.gen(function* () {
+      const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
+      return yield* fallback.resetAt({
+        driver: ProviderDriverKind.make("claudeAgent"),
+        instanceId,
+        endpoint: DOOR,
+        model: "model-large",
+        cwd: "cwd" in options ? options.cwd : project,
+        turnKey,
+      });
+    });
+
+  const startTurn = (
+    instanceId: ProviderInstanceId,
+    turnKey: string,
+    options: { readonly cwd?: string | undefined; readonly session?: string } = {},
+  ) =>
+    Effect.gen(function* () {
+      const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
+      yield* fallback.noteTurnStarted({
+        instanceId,
+        providerSessionId: options.session ?? `session:${instanceId}`,
+        turnKey,
+        cwd: Effect.succeed("cwd" in options ? options.cwd : project),
+      });
+    });
+
+  const run = <A, E>(
+    door: Door,
+    keys: Map<string, string>,
+    body: Effect.Effect<
+      A,
+      E,
+      | UsageLimitSources.UsageLimitSources
+      | BackgroundPolicy.BackgroundPolicy
+      | ServerSettings.ServerSettingsService
+      | FileSystem.FileSystem
+    >,
+    overrides?: Partial<ServerSettingsValue>,
+  ) =>
+    Effect.gen(function* () {
+      t0 = yield* Clock.currentTimeMillis;
+      secretGate = Effect.void;
+      project = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "t3-iii-project-",
+      });
+      const sources = yield* UsageLimitSources.make;
+      return yield* body.pipe(
+        Effect.provide(
+          UsageLimitSources.layerResetFallback.pipe(
+            Layer.provideMerge(Layer.succeed(UsageLimitSources.UsageLimitSources, sources)),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(layerIii(door, keys, overrides)));
+
+  it.effect("one door with two keys: each instance reads and recovers with its own key", () => {
+    const door = makeDoor();
+    const keys = new Map([
+      ["a", "key-a"],
+      ["b", "key-b"],
+    ]);
+    return run(
+      door,
+      keys,
+      Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.UsageLimitSources;
+        yield* sources.refresh;
+        expect(new Set(door.requests.map((request) => request.url))).toEqual(new Set([LIMITS]));
+        expect(door.requests.map((request) => request.authorization).toSorted()).toEqual([
+          "Bearer key-a",
+          "Bearer key-b",
+        ]);
+        const snapshots = yield* sources.current;
+        expect(
+          snapshots.map(({ id, endpoint, origin, error }) => ({ id, endpoint, origin, error })),
+        ).toEqual([
+          { id: "iii-a", endpoint: undefined, origin: undefined, error: undefined },
+          { id: "iii-b", endpoint: undefined, origin: undefined, error: undefined },
+        ]);
+        expect(snapshots[0]?.quotaAccounts).toEqual([
+          {
+            id: "iii-claude",
+            label: "Claude pool",
+            providerInstanceId: "pool-a",
+            windows: [
+              {
+                id: "five_hour:session",
+                kind: "session",
+                label: "Session (estimate)",
+                usedPercent: 100,
+              },
+            ],
+          },
+        ]);
+        // Neither key nor its fingerprint reaches clients.
+        const wire = JSON.stringify(snapshots);
+        expect(wire).not.toContain("key-a");
+        expect(wire).not.toContain("key-b");
+        yield* startTurn(instanceA, "a-turn");
+        yield* startTurn(instanceB, "b-turn");
+        expect(yield* recover(instanceA, "a-turn")).toBe(
+          DateTime.formatIso(DateTime.makeUnsafe(t0 + 45 * 60_000)),
+        );
+        expect(yield* recover(instanceB, "b-turn")).toBe(
+          DateTime.formatIso(DateTime.makeUnsafe(t0 + 90 * 60_000)),
+        );
+        // A turn the fallback never saw start has no proven binding.
+        expect(yield* recover(instanceA, "unseen-turn")).toBeNull();
+      }),
+    );
+  });
+
+  it.effect("recovers after the re-read when the kept answer still showed room", () => {
+    const door = makeDoor();
+    let exhausted = false;
+    door.respond = () => Response.json(doorAnswer(exhausted ? 45 : null));
+    return run(
+      door,
+      new Map([
+        ["a", "key-a"],
+        ["b", "key-b"],
+      ]),
+      Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.UsageLimitSources;
+        yield* sources.refresh;
+        yield* startTurn(instanceA, "turn");
+        exhausted = true;
+        expect(yield* recover(instanceA, "turn")).toBe(
+          DateTime.formatIso(DateTime.makeUnsafe(t0 + 45 * 60_000)),
+        );
+      }),
+    );
+  });
+
+  it.effect(
+    "a key rotated after the turn started, or refused after rotation, never recovers",
+    () => {
+      const door = makeDoor();
+      const keys = new Map([
+        ["a", "key-a"],
+        ["b", "key-b"],
+      ]);
+      return run(
+        door,
+        keys,
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "old-turn");
+          keys.set("a", "key-a2");
+          expect(yield* recover(instanceA, "old-turn")).toBeNull();
+          // The door refuses the new key; the refusal drops the old reading, so nothing recovers.
+          door.respond = (key) =>
+            key === "key-a2" ? new Response(null, { status: 401 }) : Response.json(doorAnswer(45));
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "new-turn");
+          expect(yield* recover(instanceA, "new-turn")).toBeNull();
+          expect((yield* sources.current).find((source) => source.id === "iii-a")?.error).toBe(
+            "The iii gateway refused the instance's key.",
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("waits out Retry-After and drops the answer it can no longer trust", () => {
+    const door = makeDoor();
+    return run(
+      door,
+      new Map([
+        ["a", "key-a"],
+        ["b", "key-b"],
+      ]),
+      Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.UsageLimitSources;
+        yield* sources.refresh;
+        door.respond = () => new Response(null, { status: 503, headers: { "retry-after": "120" } });
+        yield* sources.refresh;
+        const reads = door.requests.length;
+        yield* startTurn(instanceA, "turn");
+        expect(yield* recover(instanceA, "turn")).toBeNull();
+        yield* sources.refresh;
+        expect(door.requests.length).toBe(reads);
+        yield* TestClock.adjust("121 seconds");
+        yield* sources.refresh;
+        expect(door.requests.length).toBe(reads + 2);
+      }),
+    );
+  });
+
+  it.effect("never sends a source token, an unbound source or a mismatched URL", () => {
+    const door = makeDoor();
+    return run(
+      door,
+      new Map([["a", "key-a"]]),
+      Effect.gen(function* () {
+        const sources = yield* UsageLimitSources.UsageLimitSources;
+        yield* sources.refresh;
+        expect(door.requests).toEqual([]);
+        expect((yield* sources.current).map(({ id, error }) => ({ id, error }))).toEqual([
+          {
+            id: "with-token",
+            error: "An iii limits source sends its instance's own key; remove its token.",
+          },
+          { id: "unbound", error: "Bind this iii limits source to a provider instance." },
+          {
+            id: "elsewhere",
+            error: "The URL is not the limits URL of the bound instance's endpoint.",
+          },
+        ]);
+      }),
+      {
+        usageLimitSources: {
+          [UsageLimitSourceId.make("with-token")]: {
+            kind: "http",
+            url: LIMITS,
+            managementKey: "operator-key",
+            enabled: true,
+            providerInstanceId: instanceA,
+          },
+          [UsageLimitSourceId.make("unbound")]: {
+            kind: "http",
+            url: LIMITS,
+            managementKey: "",
+            enabled: true,
+          },
+          [UsageLimitSourceId.make("elsewhere")]: {
+            kind: "http",
+            url: "https://other.example/v1/iii/limits",
+            managementKey: "",
+            enabled: true,
+            providerInstanceId: instanceA,
+          },
+        },
+      },
+    );
+  });
+
+  describe("the session's workspace", () => {
+    const keys = () =>
+      new Map([
+        ["a", "key-a"],
+        ["b", "key-b"],
+      ]);
+    const reset = () => DateTime.formatIso(DateTime.makeUnsafe(t0 + 45 * 60_000));
+    // A project setting that points the CLI at another path on the same gateway.
+    const override = Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(`${project}/.claude`, { recursive: true });
+      yield* fs.writeFileString(
+        `${project}/.claude/settings.local.json`,
+        JSON.stringify({ env: { ANTHROPIC_BASE_URL: `${DOOR}/project` } }),
+      );
+    });
+    const removeOverride = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+      fs.remove(`${project}/.claude/settings.local.json`),
+    );
+
+    it.effect("an override added after the turn started blocks recovery", () =>
+      run(
+        makeDoor(),
+        keys(),
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "clean-start");
+          yield* override;
+          expect(yield* recover(instanceA, "clean-start")).toBeNull();
+        }),
+      ),
+    );
+
+    it.effect("a process first seen before its instance was bound stays refused", () => {
+      const sourceId = UsageLimitSourceId.make("iii-a");
+      return run(
+        makeDoor(),
+        keys(),
+        Effect.gen(function* () {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
+          yield* startTurn(instanceA, "unbound-turn", { session: "early" });
+          yield* settings.updateSettings({
+            usageLimitSources: {
+              [sourceId]: {
+                kind: "http",
+                url: LIMITS,
+                managementKey: "",
+                enabled: true,
+                providerInstanceId: instanceA,
+              },
+            },
+          });
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "bound-turn", { session: "early" });
+          expect(yield* recover(instanceA, "bound-turn")).toBeNull();
+          yield* fallback.noteProcessLaunch(instanceA, "early");
+          yield* startTurn(instanceA, "relaunched", { session: "early" });
+          expect(yield* recover(instanceA, "relaunched")).toBe(reset());
+        }),
+        { usageLimitSources: {} },
+      );
+    });
+
+    it.effect("a rotated key recovers again once the session's process relaunches", () => {
+      const rotating = keys();
+      return run(
+        makeDoor(),
+        rotating,
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "before", { session: "kept" });
+          rotating.set("a", "key-a2");
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "stale-process", { session: "kept" });
+          expect(yield* recover(instanceA, "stale-process")).toBeNull();
+          yield* fallback.noteProcessLaunch(instanceA, "kept");
+          yield* startTurn(instanceA, "after", { session: "kept" });
+          expect(yield* recover(instanceA, "after")).toBe(reset());
+        }),
+      );
+    });
+
+    it.effect("an unknown workspace at start or at failure never recovers", () =>
+      run(
+        makeDoor(),
+        keys(),
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          yield* startTurn(instanceA, "no-start-cwd", { cwd: undefined, session: "first" });
+          expect(yield* recover(instanceA, "no-start-cwd")).toBeNull();
+          // A later turn of that process cannot vouch for what it read at first.
+          yield* startTurn(instanceA, "known-later", { session: "first" });
+          expect(yield* recover(instanceA, "known-later")).toBeNull();
+          yield* startTurn(instanceA, "no-failure-cwd", { session: "second" });
+          expect(yield* recover(instanceA, "no-failure-cwd", { cwd: undefined })).toBeNull();
+        }),
+      ),
+    );
+
+    it.effect("a process that began under an override stays refused until a new one launches", () =>
+      run(
+        makeDoor(),
+        keys(),
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
+          yield* override;
+          yield* startTurn(instanceA, "first-turn", { session: "long-lived" });
+          yield* removeOverride;
+          expect(yield* recover(instanceA, "first-turn")).toBeNull();
+          yield* startTurn(instanceA, "later-turn", { session: "long-lived" });
+          expect(yield* recover(instanceA, "later-turn")).toBeNull();
+          // The same provider session spawns a new process, which reads the settings as they are.
+          yield* fallback.noteProcessLaunch(instanceA, "long-lived");
+          yield* startTurn(instanceA, "relaunched-turn", { session: "long-lived" });
+          expect(yield* recover(instanceA, "relaunched-turn")).toBe(reset());
+        }),
+      ),
+    );
+  });
+
+  describe("a cold gateway", () => {
+    const sourceId = UsageLimitSourceId.make("iii-a");
+    const config = {
+      kind: "http" as const,
+      url: LIMITS,
+      managementKey: "",
+      enabled: true,
+      providerInstanceId: instanceA,
+    };
+    // Battery Saver polls every 15 minutes, so only the retry reads inside these windows.
+    const coldSettings = {
+      backgroundActivity: {
+        profile: "battery-saver" as const,
+        schemaVersion: 1 as const,
+        overrides: {},
+      },
+      usageLimitSources: { [sourceId]: config },
+    };
+    const busy = () => new Response(null, { status: 503, headers: { "retry-after": "35" } });
+    const keys = () => new Map([["a", "key-a"]]);
+
+    const start = (door: Door) =>
+      Effect.gen(function* () {
+        const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+        yield* backgroundPolicy.reportClientActivity(
+          AuthSessionId.make("session-1"),
+          RpcClientId.make(1),
+          {
+            clientId: "test-client",
+            clientKind: "web",
+            visible: true,
+            focused: true,
+            recentlyInteracted: true,
+            scopes: [{ type: "provider-status" }],
+            ttlMs: 3_600_000,
+            observedAt: yield* DateTime.now,
+          },
+        );
+        const sources = yield* UsageLimitSources.UsageLimitSources;
+        yield* sources.refresh;
+        // Lets the read the service starts with finish, wherever it lands.
+        yield* TestClock.adjust("1 second");
+        return { sources, reads: () => door.requests.length };
+      });
+    // The retry reads secrets and files for real, so wait for what it publishes.
+    const published = (
+      sources: UsageLimitSources.UsageLimitSources["Service"],
+      predicate: (state: { error: string | undefined; bars: number }) => boolean,
+    ) =>
+      sources.streamChanges.pipe(
+        Stream.map((current) => {
+          const source = current.find((candidate) => candidate.id === sourceId);
+          return { error: source?.error, bars: source?.quotaAccounts?.length ?? 0 };
+        }),
+        Stream.filter(predicate),
+        Stream.runHead,
+      );
+    const sourceState = (sources: UsageLimitSources.UsageLimitSources["Service"]) =>
+      Effect.map(sources.current, (current) => {
+        const source = current.find((candidate) => candidate.id === sourceId);
+        return { error: source?.error, bars: source?.quotaAccounts?.length ?? 0 };
+      });
+
+    it.effect("retries once after Retry-After and then shows the pool", () => {
+      const door = makeDoor();
+      door.respond = busy;
+      return run(
+        door,
+        keys(),
+        Effect.gen(function* () {
+          const { sources, reads } = yield* start(door);
+          expect(reads()).toBe(1);
+          expect(yield* sourceState(sources)).toEqual({
+            error: "Quota is not ready yet. T3 Code checks again in a moment.",
+            bars: 0,
+          });
+          door.respond = () => Response.json(doorAnswer(45));
+          yield* TestClock.adjust("32 seconds");
+          expect(reads()).toBe(1);
+          yield* TestClock.adjust("3 seconds");
+          yield* published(sources, (state) => state.bars === 1);
+          expect(reads()).toBe(2);
+          expect(yield* sourceState(sources)).toEqual({ error: undefined, bars: 1 });
+          yield* TestClock.adjust("10 minutes");
+          expect(reads()).toBe(2);
+        }),
+        coldSettings,
+      );
+    });
+
+    it.effect("ends the wait on a second 503 until a later normal read restores the pool", () => {
+      const door = makeDoor();
+      door.respond = busy;
+      return run(
+        door,
+        keys(),
+        Effect.gen(function* () {
+          const { sources, reads } = yield* start(door);
+          yield* startTurn(instanceA, "turn");
+          yield* TestClock.adjust("35 seconds");
+          yield* published(
+            sources,
+            (state) => state.error?.startsWith("Quota is unavailable") === true,
+          );
+          expect(reads()).toBe(2);
+          expect(yield* sourceState(sources)).toEqual({
+            error:
+              "Quota is unavailable for now. Refresh later or wait for the next automatic check.",
+            bars: 0,
+          });
+          expect(yield* recover(instanceA, "turn")).toBeNull();
+          // The retry's own Retry-After still holds, and nothing retries again.
+          yield* sources.refresh;
+          expect(reads()).toBe(2);
+          yield* TestClock.adjust("5 minutes");
+          expect(reads()).toBe(2);
+          door.respond = () => Response.json(doorAnswer(45));
+          yield* sources.refresh;
+          expect(reads()).toBe(3);
+          expect(yield* sourceState(sources)).toEqual({ error: undefined, bars: 1 });
+        }),
+        coldSettings,
+      );
+    });
+
+    it.effect("a read that answers the wait first leaves the retry nothing to do", () => {
+      const door = makeDoor();
+      door.respond = busy;
+      return run(
+        door,
+        keys(),
+        Effect.gen(function* () {
+          const { sources, reads } = yield* start(door);
+          door.respond = () => Response.json(doorAnswer(45));
+          yield* TestClock.adjust("33 seconds");
+          // A normal refresh is still proving its binding when the retry wakes behind it.
+          const release = yield* Deferred.make<void>();
+          secretGate = Deferred.await(release);
+          const held = yield* Effect.forkChild(sources.refresh);
+          yield* TestClock.adjust("2 seconds");
+          secretGate = Effect.void;
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(held);
+          yield* published(sources, (state) => state.bars === 1);
+          yield* TestClock.adjust("1 minute");
+          expect(reads()).toBe(2);
+        }),
+        coldSettings,
+      );
+    });
+
+    it.effect("a rotated key reads at once instead of waiting out the old key's 503", () => {
+      const door = makeDoor();
+      door.respond = busy;
+      const rotating = keys();
+      return run(
+        door,
+        rotating,
+        Effect.gen(function* () {
+          const { sources, reads } = yield* start(door);
+          expect(reads()).toBe(1);
+          rotating.set("a", "key-a2");
+          door.respond = () => Response.json(doorAnswer(45));
+          yield* sources.refresh;
+          expect(reads()).toBe(2);
+          expect(door.requests.at(-1)?.authorization).toBe("Bearer key-a2");
+          expect(yield* sourceState(sources)).toEqual({ error: undefined, bars: 1 });
+        }),
+        coldSettings,
+      );
+    });
+
+    it.effect("an edited or removed source drops its pending retry and its wait", () => {
+      const door = makeDoor();
+      door.respond = busy;
+      return run(
+        door,
+        keys(),
+        Effect.gen(function* () {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const { sources, reads } = yield* start(door);
+          door.respond = () => Response.json(doorAnswer(45));
+          // The edit re-reads at once instead of waiting out the old configuration's Retry-After.
+          yield* settings.updateSettings({
+            usageLimitSources: { [sourceId]: { ...config, label: "Pool" } },
+          });
+          yield* sources.refresh;
+          yield* TestClock.adjust("1 second");
+          const afterEdit = reads();
+          expect(afterEdit).toBeGreaterThan(1);
+          expect(yield* sourceState(sources)).toEqual({ error: undefined, bars: 1 });
+          // The first configuration's retry never fires.
+          yield* TestClock.adjust("40 seconds");
+          expect(reads()).toBe(afterEdit);
+          door.respond = busy;
+          yield* settings.updateSettings({
+            usageLimitSources: { [sourceId]: { ...config, label: "Pool", enabled: false } },
+          });
+          yield* sources.refresh;
+          yield* TestClock.adjust("40 seconds");
+          expect(reads()).toBe(afterEdit);
+        }),
+        coldSettings,
+      );
+    });
+  });
+});
