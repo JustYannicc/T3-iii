@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -40,11 +41,13 @@ import {
   makeCodexAppServerHelper,
   makePendingCodexProvider,
   makeCodexSkillsProbe,
+  probeCodexAppServerProvider,
   probeCodexUsageLimits,
   shouldRefreshCodexProviderOnInterval,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import { CodexUsageRouteEvidence, refusedCodexUsageRoute } from "../codexUsageRoute.ts";
 import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
@@ -325,12 +328,46 @@ export const CodexDriver: ProviderDriver<
         ),
     });
 
+    // Only the latest probe's machine-level config proves a route; a failed one proves none.
+    let probes = 0;
+    let usageRoute = new CodexUsageRouteEvidence(
+      refusedCodexUsageRoute("Codex has not been checked yet."),
+      undefined,
+    );
+    const probeWithUsageRoute = (input: Parameters<typeof probeCodexAppServerProvider>[0]) =>
+      Effect.suspend(() => {
+        const probe = ++probes;
+        return probeCodexAppServerProvider(input).pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (probe !== probes) return;
+              const route =
+                (exit._tag === "Success" && "usageRoute" in exit.value
+                  ? exit.value.usageRoute
+                  : undefined) ?? refusedCodexUsageRoute("Codex could not report its config.");
+              // Codex reads env_key from its own environment; only the instance's value counts.
+              const envKey = route._tag === "Route" ? route.route.envKey : undefined;
+              const key =
+                envKey === undefined
+                  ? undefined
+                  : environment.find((variable) => variable.name === envKey)?.value;
+              usageRoute = new CodexUsageRouteEvidence(
+                route,
+                envKey !== undefined && key?.trim() && processEnv[envKey] === key
+                  ? Redacted.make(key)
+                  : undefined,
+              );
+            }),
+          ),
+        );
+      });
+
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
+          checkCodexProviderStatus(effectiveConfig, probeWithUsageRoute, processEnv).pipe(
             Effect.provideService(Scope.Scope, providerScope),
           ),
           currentCatalog,
@@ -571,6 +608,7 @@ export const CodexDriver: ProviderDriver<
       orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,
+      usageLimitRoute: Effect.sync(() => usageRoute),
     } satisfies ProviderInstance;
   }),
 };

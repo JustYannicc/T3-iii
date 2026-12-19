@@ -520,8 +520,7 @@ export function hubPoolResetAt(
 
 export type UsageLimitResetInput = IiiRecoveryInput;
 
-export const usageLimitTurnKey = (providerSessionId: string, providerTurnId: string) =>
-  `${providerSessionId}\u0000${providerTurnId}`;
+export { usageLimitTurnKey } from "./CodexTurnRoutes.ts";
 
 export class UsageLimitResetFallback extends Context.Reference<{
   /** Records the credential binding a turn starts under, so recovery can prove it unchanged. */

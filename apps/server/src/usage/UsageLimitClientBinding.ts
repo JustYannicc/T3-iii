@@ -11,6 +11,8 @@ export interface BoundClient {
   readonly key: Redacted.Redacted<string>;
   /** Changes with the key, its header or the limits URL; never leaves the server. */
   readonly fingerprint: string;
+  /** Codex only: the route the key was proven for, from `codexUsageRouteId`. */
+  readonly routeId?: string;
 }
 
 export type ClientBinding =
