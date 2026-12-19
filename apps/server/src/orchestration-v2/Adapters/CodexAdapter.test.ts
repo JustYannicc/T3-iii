@@ -4512,6 +4512,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     readonly drafts: ReadonlyArray<string>;
     readonly notice?: boolean;
     readonly completed?: string;
+    readonly completedText?: string;
     readonly status?: "completed" | "failed" | "interrupted";
     readonly kept: ReadonlyArray<string>;
   }>([
@@ -4535,15 +4536,25 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       kept: ["Incomplete 2"],
     },
     {
-      name: "retry shows no text, turn interrupted",
+      name: "retry completes empty, turn interrupted",
       drafts: ["Incomplete 1", ""],
+      completed: "draft-2",
+      completedText: "",
       status: "interrupted",
-      kept: ["Incomplete 1"],
+      kept: ["", "Incomplete 1"],
     },
     { name: "lone unfinished reply", drafts: ["Incomplete 1"], kept: ["Incomplete 1"] },
   ])(
     "persists only the latest reply attempt after stream retries ($name)",
-    ({ name, drafts, notice, completed, status = "completed", kept }) =>
+    ({
+      name,
+      drafts,
+      notice,
+      completed,
+      completedText = "The completed reply",
+      status = "completed",
+      kept,
+    }) =>
       Effect.gen(function* () {
         const draftStarted = yield* Deferred.make<void>();
         const releaseRetry = yield* Deferred.make<void>();
@@ -4609,7 +4620,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                     item: {
                       type: "agentMessage",
                       id: completed,
-                      text: "The completed reply",
+                      text: completedText,
                       phase: "final_answer",
                       memoryCitation: null,
                     },
@@ -4627,7 +4638,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                           {
                             type: "agentMessage",
                             id: completed,
-                            text: "The completed reply",
+                            text: completedText,
                             phase: "final_answer",
                             memoryCitation: null,
                           },
