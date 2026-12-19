@@ -79,8 +79,11 @@ export class UsageLimitSources extends Context.Service<
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
-    /** Whether an enabled iii source is bound to the instance, and its sources' last good answers. */
-    readonly iiiReadings: (instanceId: ProviderInstanceId) => Effect.Effect<{
+    /**
+     * Whether an enabled iii source is bound to the instance, and its sources' last good answers.
+     * Absent means no instance is bound, as in stand-ins built without iii support.
+     */
+    readonly iiiReadings?: (instanceId: ProviderInstanceId) => Effect.Effect<{
       readonly bound: boolean;
       readonly readings: ReadonlyArray<IiiBoundReading>;
     }>;
@@ -537,7 +540,9 @@ export const layerResetFallback = Layer.effect(
   UsageLimitResetFallback,
   Effect.gen(function* () {
     const sources = yield* UsageLimitSources;
-    const iii = yield* makeIiiRecovery(sources);
+    const iiiReadings =
+      sources.iiiReadings ?? (() => Effect.succeed({ bound: false, readings: [] }));
+    const iii = yield* makeIiiRecovery({ refresh: sources.refresh, iiiReadings });
     return {
       noteTurnStarted: iii.noteTurnStarted,
       forgetTurn: iii.forgetTurn,
@@ -549,7 +554,7 @@ export const layerResetFallback = Layer.effect(
       }) {
         const startedWith = yield* iii.takeTurn(input.turnKey);
         // A bound instance never falls back to a hub's management reading.
-        if ((yield* sources.iiiReadings(input.instanceId)).bound) {
+        if ((yield* iiiReadings(input.instanceId)).bound) {
           return yield* iii.resetAt({ driver, endpoint, model, ...input }, startedWith);
         }
         // Only the hub at the instance's endpoint serves its turns.

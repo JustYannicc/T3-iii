@@ -86,6 +86,16 @@ it.layer(NodeServices.layer)("resolveClaudeClientBinding", (it) => {
         refused: false,
       });
       expect(apiKey).toMatchObject({ credential: { header: "x-api-key", key: "client-key-b" } });
+      // The dispatch priority opt-in labels requests without moving them, so it may stay.
+      const priority = yield* prove({
+        name: "priority",
+        environment: [
+          ...doorEnvironment,
+          variable("ANTHROPIC_CUSTOM_HEADERS", "x-signalbox-priority: Normal"),
+        ],
+        refused: false,
+      });
+      expect(priority).toMatchObject({ _tag: "Bound", credential: { key: "client-key-a" } });
     }),
   );
 
@@ -105,6 +115,30 @@ it.layer(NodeServices.layer)("resolveClaudeClientBinding", (it) => {
       {
         name: "an inherited provider switch",
         hostEnvironment: { CLAUDE_CODE_USE_BEDROCK: "1" },
+        refused: true,
+      },
+      {
+        name: "an inherited priority header",
+        hostEnvironment: { ANTHROPIC_CUSTOM_HEADERS: "X-Signalbox-Priority: normal" },
+        refused: true,
+      },
+      ...[
+        "X-Signalbox-Priority: normal\nX-Other: 1",
+        "X-Signalbox-Priority: normal\nX-Signalbox-Priority: normal",
+        "X-Signalbox-Priority: low",
+        "Authorization: Bearer other-key",
+      ].map((headers) => ({
+        name: `instance headers ${JSON.stringify(headers)}`,
+        environment: [...doorEnvironment, variable("ANTHROPIC_CUSTOM_HEADERS", headers)],
+        refused: true,
+      })),
+      {
+        name: "a priority header from a settings file",
+        environment: [
+          ...doorEnvironment,
+          variable("ANTHROPIC_CUSTOM_HEADERS", "X-Signalbox-Priority: normal"),
+        ],
+        userSettings: { env: { ANTHROPIC_CUSTOM_HEADERS: "X-Signalbox-Priority: normal" } },
         refused: true,
       },
       {

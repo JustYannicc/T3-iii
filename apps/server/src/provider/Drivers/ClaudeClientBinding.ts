@@ -29,6 +29,26 @@ const ROUTE_VARIABLES = [
 ] as const;
 const PINNED_VARIABLES = [...KEY_VARIABLES, "ANTHROPIC_BASE_URL"] as const;
 
+/**
+ * The dispatch priority opt-in: the instance's own `ANTHROPIC_CUSTOM_HEADERS` holding exactly one
+ * `X-Signalbox-Priority: normal` line. It labels requests without moving them or adding a
+ * credential, so it alone may stay; any other header could.
+ */
+const isPriorityOptIn = (value: string) => {
+  const lines = value.split("\n").filter((line) => line.trim() !== "");
+  const [line] = lines;
+  if (line === undefined || lines.length !== 1) return false;
+  const separator = line.indexOf(":");
+  return (
+    separator > 0 &&
+    line.slice(0, separator).trim().toLowerCase() === "x-signalbox-priority" &&
+    line
+      .slice(separator + 1)
+      .trim()
+      .toLowerCase() === "normal"
+  );
+};
+
 const decodeSettingsLayer = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
@@ -82,7 +102,15 @@ export const resolveClaudeClientBinding = Effect.fn("resolveClaudeClientBinding"
     }
     if (baseUrl === "")
       return refuse("ANTHROPIC_BASE_URL is not one of the instance's own variables.");
-    if (ROUTE_VARIABLES.some((name) => (merged[name]?.trim() ?? "") !== "")) {
+    const customHeaders = merged.ANTHROPIC_CUSTOM_HEADERS ?? "";
+    if (
+      ROUTE_VARIABLES.some(
+        (name) => name !== "ANTHROPIC_CUSTOM_HEADERS" && (merged[name]?.trim() ?? "") !== "",
+      ) ||
+      (customHeaders.trim() !== "" &&
+        (explicit.get("ANTHROPIC_CUSTOM_HEADERS") !== customHeaders ||
+          !isPriorityOptIn(customHeaders)))
+    ) {
       return refuse("The instance environment sets a variable that can reroute its requests.");
     }
 

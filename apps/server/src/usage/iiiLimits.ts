@@ -9,10 +9,10 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-export const III_LIMITS_PATH = "/v1/iii/limits";
+const III_LIMITS_PATH = "/v1/iii/limits";
 
 /** The gateway serves an answer for 90 seconds after its reading; a kept copy is never older. */
-export const III_FRESH_MS = 90_000;
+const III_FRESH_MS = 90_000;
 
 const IiiDisplayWindow = Schema.Struct({
   id: TrimmedNonEmptyString,

@@ -24,9 +24,10 @@ The URL must be the instance's `ANTHROPIC_BASE_URL` followed by `/v1/iii/limits`
 ## What to expect
 
 - **Estimates.** Pool percentages are averages across the gateway's accounts and are labelled `(estimate)`. A figure the gateway withholds is not shown.
-- **Warm-up.** Right after the gateway has been idle, the first read can say _Quota is not ready yet_. T3 Code reads once more when the gateway says it will be ready. If that read also fails, it shows _Quota is unavailable for now_ until the next refresh.
+- **Warm-up.** Right after the gateway has been idle, the first read can say _Quota is not ready yet_. T3 Code tries once more after the wait the gateway asks for, which is a hint about when to retry, not a promise that the gateway will be ready. If that read also fails, it shows _Quota is unavailable for now_ until the next refresh.
 - **Recovery.** Only threads on the named instance use the gateway's reset times, and only while the key, endpoint and Claude settings are the same as when the turn started.
 - **When T3 Code refuses to read.** T3 Code reads nothing if the key or endpoint could come from anywhere other than the instance's own variables. That includes a Claude settings file, project settings, a `--settings` launch argument or `apiKeyHelper`. The source then shows the reason.
+- **Priority header.** An instance may also set `ANTHROPIC_CUSTOM_HEADERS` to the single line `X-Signalbox-Priority: normal`. Any other custom header stops the read. The limits request never sends custom headers.
 - **Codex instances** can't be bound yet. A Codex pool on the same gateway still shows under the Claude-bound source, but it never affects a Codex thread.
 
 ## Turn it off
