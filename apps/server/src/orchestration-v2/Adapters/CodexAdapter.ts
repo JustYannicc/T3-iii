@@ -5946,7 +5946,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
             if (context !== undefined) {
               yield* completeProviderRetry(context, yield* DateTime.now);
-              if (!context.asyncMessageIds.has(payload.itemId)) {
+              // Whitespace streams through as content but shows no reply, so it supersedes nothing.
+              if (!context.asyncMessageIds.has(payload.itemId) && payload.delta.trim().length > 0) {
                 context.latestAgentMessageId = payload.itemId;
               }
             }

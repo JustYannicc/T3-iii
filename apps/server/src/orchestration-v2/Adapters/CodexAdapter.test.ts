@@ -4544,6 +4544,20 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       kept: ["", "Incomplete 1"],
     },
     { name: "lone unfinished reply", drafts: ["Incomplete 1"], kept: ["Incomplete 1"] },
+    {
+      name: "retry streams only whitespace, turn interrupted",
+      drafts: ["Incomplete 1", "   "],
+      completed: "draft-2",
+      completedText: "   ",
+      status: "interrupted",
+      kept: ["   ", "Incomplete 1"],
+    },
+    {
+      name: "retry text keeps its leading spaces, turn interrupted",
+      drafts: ["Incomplete 1", "  Later reply"],
+      status: "interrupted",
+      kept: ["  Later reply"],
+    },
   ])(
     "persists only the latest reply attempt after stream retries ($name)",
     ({

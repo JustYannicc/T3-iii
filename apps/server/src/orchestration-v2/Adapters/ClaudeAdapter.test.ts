@@ -5542,6 +5542,17 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             content: [{ type: "thinking", thinking: "Retrying", signature: "sig" }],
           }),
           F.streamDelta({ type: "content_block_stop", index: 0 }),
+          // Whitespace shows no reply, so it does not replace the abandoned text either.
+          F.streamDelta({
+            type: "content_block_start",
+            index: 1,
+            content_block: { type: "text", text: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "text_delta", text: "   " },
+          }),
           F.result({ result: "", terminalReason: "aborted_streaming" }),
         ],
       }[recovery]();
@@ -5576,7 +5587,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         .filter((i) => i.type === "assistant_message" && i.status !== "cancelled");
       assert.deepEqual(
         kept.map((i) => i.type === "assistant_message" && i.text),
-        [stopped ? "gw-ok " : "gw-ok done"],
+        stopped ? ["gw-ok ", "   "] : ["gw-ok done"],
       );
       // A cut-off partial's status is not settled here; only its text must survive.
       if (!stopped) assert.equal(kept[0]?.status, "completed");
