@@ -87,7 +87,8 @@ jobs:
   fingerprint:
     name: Native fingerprint diff
     needs: detect
-    if: needs.detect.outputs.relevant == 'true'
+    # Upstream only: forks have no Blacksmith runners or store builds to protect.
+    if: github.repository == 'pingdotgg/t3code' && needs.detect.outputs.relevant == 'true'
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 15
     permissions:
