@@ -11115,4 +11115,73 @@ describe("dispatch priority", () => {
       assert.lengthOf(envWrites(h), writes);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  // launch: which turn starts each command, and whether its task_started names that turn's tool call.
+  it.effect.each([
+    {
+      name: "same-run batch",
+      launches: [
+        [1, "call"],
+        [1, "call"],
+      ],
+      origin: 1,
+    },
+    {
+      name: "mixed runs",
+      launches: [
+        [1, "call"],
+        [2, "call"],
+      ],
+      origin: undefined,
+    },
+    { name: "unknown tool call", launches: [[1, "stray"]], origin: undefined },
+    { name: "no tool call", launches: [[1, "none"]], origin: undefined },
+  ] as const)("a $name wake names its origin run only when every report shares one", (c) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const runs: Array<RunId> = [];
+      const tasks = c.launches.map(([turn, link], i) => ({ turn, link, id: `bg-task-${i}` }));
+      for (const turn of [1, 2]) {
+        const launched = tasks.filter((t) => t.turn === turn);
+        if (launched.length === 0) continue;
+        runs.push((yield* h.startTurn(`Run batch ${turn} in the background.`)).runId);
+        yield* h.claude.emitAll([
+          ...launched.flatMap((t) => [
+            ...(t.link === "call"
+              ? [
+                  F.assistantToolUse({
+                    id: `toolu_${t.id}`,
+                    name: "Bash",
+                    input: { command: "sleep 1", run_in_background: true },
+                  }),
+                ]
+              : []),
+            F.taskStarted({
+              taskId: t.id,
+              ...(t.link === "none" ? {} : { toolUseId: `toolu_${t.id}` }),
+              isBackgrounded: true,
+              taskType: "local_bash",
+            }),
+          ]),
+          F.result({ result: "Started." }),
+        ]);
+        yield* h.awaitTerminal(runs.length);
+      }
+
+      for (const t of tasks) {
+        yield* h.claude.emitAndWait(
+          F.taskNotification({ taskId: t.id, toolUseId: `toolu_${t.id}`, summary: WAKE_SUMMARY }),
+        );
+      }
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.claude.emitAndWait(wakeAssistant);
+      const offered = yield* h.awaitContinuation(1);
+      assert.lengthOf(h.continuationRequests, 1);
+      assert.isDefined(offered.notification);
+      assert.equal(
+        offered.notification?.originRunId,
+        c.origin === undefined ? null : runs[c.origin - 1],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });

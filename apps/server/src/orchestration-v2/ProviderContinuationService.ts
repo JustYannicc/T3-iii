@@ -282,6 +282,7 @@ export const layer = Layer.effectDiscard(
               source: { kind: "background_task" },
               outcome: "updated",
               summary: "Background activity updated",
+              originRunId: null,
             },
             attachments: [],
             dispatchMode: { type: "queue_after_active" },

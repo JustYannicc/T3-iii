@@ -5,6 +5,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -61,11 +62,18 @@ export interface DispatchPriorityRecords {
     threadId: ThreadId,
     task: { readonly childThreadId: ThreadId; readonly taskIds: ReadonlyArray<NodeId> },
   ) => Effect.Effect<RunId | null | undefined, ProjectionStoreV2Error>;
-  /** The run whose turn raised this question. */
-  readonly requestRunId: (
+  /** The run whose turn raised this question, and who answered it when the server recorded that. */
+  readonly answeredRequest: (
     threadId: ThreadId,
     requestId: RuntimeRequestId,
-  ) => Effect.Effect<RunId | null | undefined, ProjectionStoreV2Error>;
+  ) => Effect.Effect<
+    | {
+        readonly runId: RunId | null | undefined;
+        readonly respondedBy: OrchestrationV2RuntimeRequest["respondedBy"];
+      }
+    | undefined,
+    ProjectionStoreV2Error
+  >;
 }
 
 export const dispatchPriorityRecords = (
@@ -99,22 +107,19 @@ export const dispatchPriorityRecords = (
               )?.runId,
         ),
       ),
-  requestRunId: (threadId, requestId) =>
-    store
-      .getRuntimeRequest(threadId, requestId)
-      .pipe(
-        Effect.flatMap((request) =>
-          request === undefined
-            ? Effect.undefined
-            : store
-                .getThreadRecords(threadId, ["nodes"], { nodeIds: [request.nodeId] })
-                .pipe(
-                  Effect.map(
-                    ({ nodes }) => nodes.find((node) => node.id === request.nodeId)?.runId,
-                  ),
-                ),
-        ),
+  answeredRequest: (threadId, requestId) =>
+    store.getRuntimeRequest(threadId, requestId).pipe(
+      Effect.flatMap((request) =>
+        request === undefined
+          ? Effect.undefined
+          : store.getThreadRecords(threadId, ["nodes"], { nodeIds: [request.nodeId] }).pipe(
+              Effect.map(({ nodes }) => ({
+                runId: nodes.find((node) => node.id === request.nodeId)?.runId,
+                respondedBy: request.respondedBy,
+              })),
+            ),
       ),
+    ),
 });
 
 // Orchestrator's id for the message an answer to a message-mode question sends.
@@ -127,7 +132,7 @@ type DispatchOrigin =
   | { readonly inheritRun: { readonly threadId: ThreadId; readonly runId: RunId } }
   /** The run the thread was on when this one was asked for. */
   | { readonly inheritThread: { readonly threadId: ThreadId; readonly asOf: DateTime.Utc } }
-  /** The run a persisted record names, else as `inheritPrevious`. */
+  /** The run a persisted record names; without one the turn is normal. */
   | {
       readonly inheritRecorded:
         | {
@@ -161,7 +166,7 @@ const dispatchOrigin = (run: Run, message: Message | undefined): DispatchOrigin 
   if (message.createdBy === "user" && message.creationSource !== "server") {
     return { priority: "high" };
   }
-  // Whoever answered, an answer continues the turn that asked.
+  // A person's recorded answer is high; any other answer continues the turn that asked.
   const requestId = message.id.startsWith(ASYNC_ANSWER_PREFIX)
     ? message.id.slice(ASYNC_ANSWER_PREFIX.length)
     : undefined;
@@ -176,6 +181,10 @@ const dispatchOrigin = (run: Run, message: Message | undefined): DispatchOrigin 
   if (sourceRunId !== undefined && sourceRunId !== run.id) {
     return { inheritRun: { threadId: run.threadId, runId: sourceRunId } };
   }
+  const originRunId = message.notification?.originRunId;
+  if (originRunId != null && originRunId !== run.id) {
+    return { inheritRun: { threadId: run.threadId, runId: originRunId } };
+  }
   // A subagent's wake continues the run that started that subagent.
   const source = message.notification?.source;
   if (source !== undefined && "childThreadId" in source && source.childThreadId !== undefined) {
@@ -187,6 +196,9 @@ const dispatchOrigin = (run: Run, message: Message | undefined): DispatchOrigin 
   }
   // The sender is in another environment, whose runs this one cannot read.
   if (message.linkedSender !== undefined) return { priority: "normal" };
+  // Work a provider could not trace to one run must not borrow an unrelated earlier turn's
+  // priority. The server's own notices carry no origin and keep following the thread.
+  if (originRunId === null) return { priority: "normal" };
   return { inheritPrevious: true };
 };
 
@@ -250,14 +262,17 @@ export const resolveDispatchPriority = Effect.fn("DispatchPriority.resolve")(
         next = yield* store.getRun(origin.inheritRun.threadId, origin.inheritRun.runId);
       } else if ("inheritRecorded" in origin) {
         const recorded = origin.inheritRecorded;
-        const runId =
-          recorded.kind === "subagent"
-            ? yield* store.subagentRunId(run.threadId, recorded)
-            : yield* store.requestRunId(run.threadId, recorded.requestId);
+        let runId: RunId | null | undefined;
+        if (recorded.kind === "subagent") {
+          runId = yield* store.subagentRunId(run.threadId, recorded);
+        } else {
+          const answered = yield* store.answeredRequest(run.threadId, recorded.requestId);
+          // The server stamps a person's answer as the user; agents answer through MCP.
+          if (answered?.respondedBy?.createdBy === "user") return "high" as const;
+          runId = answered?.runId;
+        }
         next =
-          runId == null || runId === run.id
-            ? yield* previousRun(run)
-            : yield* store.getRun(run.threadId, runId);
+          runId == null || runId === run.id ? undefined : yield* store.getRun(run.threadId, runId);
       } else if ("inheritThread" in origin) {
         const current = run;
         yield* loadThread(origin.inheritThread.threadId);

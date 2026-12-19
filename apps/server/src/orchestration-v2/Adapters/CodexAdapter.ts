@@ -6871,6 +6871,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           },
                         ]),
                         detail: item.command,
+                        // The settled turn that started this command, never a later one.
+                        originRunId: context.projectionRunId,
                       },
                     });
                   }

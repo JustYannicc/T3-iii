@@ -489,14 +489,18 @@ describe("Spec: Dispatch priority follows the run that started the work", () => 
       }),
   });
 
-  it.effect(
-    "an agent's answer to a schedule's question stays normal after a person's prompt",
-    () => {
-      const thread = Thread.ref("answer-after-prompt");
+  it.effect.each([
+    ["an agent", "agent", "mcp", "normal"],
+    ["a person", "user", "web", "high"],
+  ] as const)(
+    "%s answering a schedule's question after a person's prompt",
+    ([, createdBy, creationSource, expected]) => {
+      const thread = Thread.ref(`answer-after-prompt-${createdBy}`);
       const requestId = RuntimeRequestId.make("question-1");
-      const agentAnswer: CommandBuilder = {
+      // Stamped as the WebSocket layer and the MCP tool stamp a response.
+      const answer: CommandBuilder = {
         _tag: "CommandBuilder",
-        label: "agent answers",
+        label: `${createdBy} answers`,
         threadId: thread,
         build: (ctx, threadId) =>
           Effect.succeed({
@@ -505,8 +509,8 @@ describe("Spec: Dispatch priority follows the run that started the work", () => 
             threadId,
             requestId,
             answers: { choice: "yes" },
-            createdBy: "agent",
-            creationSource: "mcp",
+            createdBy,
+            creationSource,
           }),
       };
       return story(
@@ -528,11 +532,57 @@ describe("Spec: Dispatch priority follows the run that started the work", () => 
         Story.when(Thread.send(thread, "An unrelated question")),
         startsAt(thread, "high"),
         Story.emit(Provider.turnCompleted(thread)),
-        Story.when(agentAnswer),
-        startsAt(thread, "normal"),
+        Story.when(answer),
+        startsAt(thread, expected),
       );
     },
   );
+
+  it.effect.each([
+    ["a schedule's command naming its run", "schedule", true, "normal"],
+    ["a person's command naming its run", "person", true, "high"],
+    ["a command naming no run", "schedule", false, "normal"],
+  ] as const)("%s wakes after an unrelated turn", ([, starter, named, expected]) => {
+    const thread = Thread.ref(`command-wake-${starter}-${named}`);
+    // How ProviderContinuationService records an adapter's command wake.
+    const commandWake: CommandBuilder = {
+      _tag: "CommandBuilder",
+      label: "command wake",
+      threadId: thread,
+      build: Effect.fn("commandWake")(function* (ctx, threadId) {
+        const { runs } = yield* projectionOf(ctx.orchestrator, threadId);
+        const started = runs.find((run) => run.ordinal === 1);
+        return {
+          type: "message.dispatch" as const,
+          commandId: ctx.nextCommandId("wake"),
+          threadId,
+          messageId: ctx.nextMessageId("wake"),
+          text: "Background command finished",
+          attachments: [],
+          notification: {
+            source: { kind: "command" as const },
+            outcome: "completed" as const,
+            summary: "Command finished",
+            originRunId: named && started !== undefined ? started.id : null,
+          },
+          dispatchMode: { type: "queue_after_active" as const },
+          createdBy: "agent" as const,
+          creationSource: "server" as const,
+        };
+      }),
+    };
+    const schedule = [Story.when(scheduledRun(thread)), ...startsAt(thread, "normal")];
+    const person = [Story.when(Thread.send(thread, "Run the build")), ...startsAt(thread, "high")];
+    return story(
+      Story.when(Thread.create(thread)),
+      starter === "schedule" ? schedule : person,
+      Story.emit(Provider.turnCompleted(thread)),
+      starter === "schedule" ? person : schedule,
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(commandWake),
+      startsAt(thread, expected),
+    );
+  });
 
   it.effect("a schedule's subagent waking after a person's prompt stays normal", () => {
     const thread = Thread.ref("wake-after-prompt");
