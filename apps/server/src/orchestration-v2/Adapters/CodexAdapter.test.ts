@@ -4595,6 +4595,107 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("drops a reply Codex abandoned mid-stream without a retry notice", () =>
+    Effect.gen(function* () {
+      const completedReply = {
+        type: "agentMessage",
+        id: "msg_14",
+        text: "gw-ok full reply",
+        phase: "final_answer",
+        memoryCitation: null,
+      } as const;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "silent-stream-retry",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: { ...completedReply, id: "msg_13", text: "" },
+              });
+              yield* controller.emitNotification("item/agentMessage/delta", {
+                threadId,
+                turnId,
+                itemId: "msg_13",
+                delta: "gw-ok ",
+              });
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: { ...completedReply, text: "" },
+              });
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: completedReply,
+              });
+              yield* controller.completeTurn({
+                threadId,
+                turnId,
+                status: "completed",
+                items: [completedReply],
+              });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Reply.");
+      yield* turn.awaitTerminal();
+      assert.deepEqual(
+        assistantMessages(harness).map((e) => e.message.text),
+        ["gw-ok full reply"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps only the last abandoned attempt when a turn fails after silent retries", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "silent-stream-retries-fail",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const id of ["msg_a", "msg_b"]) {
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "agentMessage",
+                    id,
+                    text: "",
+                    phase: "final_answer",
+                    memoryCitation: null,
+                  },
+                });
+                yield* controller.emitNotification("item/agentMessage/delta", {
+                  threadId,
+                  turnId,
+                  itemId: id,
+                  delta: `${id} partial`,
+                });
+              }
+              yield* controller.completeTurn({
+                threadId,
+                turnId,
+                status: "failed",
+                error: { message: "stream disconnected before completion" },
+              });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Reply.");
+      yield* turn.awaitTerminal();
+      assert.deepEqual(
+        assistantMessages(harness).map((e) => e.message.text),
+        ["msg_b partial"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "preserves commentary, partial_answer, final_answer, and phaseless replies across streaming",
     () =>

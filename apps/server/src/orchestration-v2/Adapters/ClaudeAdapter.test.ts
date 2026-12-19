@@ -5454,6 +5454,111 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["streamed retry", "cut mid-block", "non-streaming fallback"] as const)(
+    "withdraws the partial replies of attempts Claude abandoned: %s",
+    (recovery) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Say gw-ok");
+        // A stream cut mid-block reaches api_retry with no stop events.
+        const droppedAttempt = (id: string, stops = true) => [
+          F.streamDelta({ type: "message_start", message: { id } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "text", text: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "gw-ok " },
+          }),
+          ...(stops
+            ? [
+                F.streamDelta({ type: "content_block_stop", index: 0 }),
+                F.streamDelta({ type: "message_stop" }),
+              ]
+            : []),
+        ];
+        yield* h.claude.emitAll(
+          recovery !== "non-streaming fallback"
+            ? [
+                ...droppedAttempt("msg_16", recovery === "streamed retry"),
+                F.apiRetry({ attempt: 1, errorStatus: null, error: "unknown" }),
+                F.streamDelta({ type: "message_start", message: { id: "msg_17" } }),
+                F.streamDelta({
+                  type: "content_block_start",
+                  index: 0,
+                  content_block: { type: "text", text: "" },
+                }),
+                F.assistantText("gw-ok done", { messageId: "msg_17" }),
+                F.streamDelta({ type: "content_block_stop", index: 0 }),
+                F.streamDelta({ type: "message_stop" }),
+                F.result({ result: "gw-ok done" }),
+              ]
+            : [
+                ...droppedAttempt("msg_38"),
+                F.apiRetry({ attempt: 1, errorStatus: null, error: "unknown" }),
+                ...droppedAttempt("msg_39"),
+                F.apiRetry({ attempt: 2, errorStatus: null, error: "unknown" }),
+                ...droppedAttempt("msg_40"),
+                F.assistantText("gw-ok done", { messageId: "msg_41" }),
+                F.result({ result: "gw-ok done" }),
+              ],
+        );
+        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+        const replies = h.harness.turnItems().filter((i) => i.type === "assistant_message");
+        const withdrawn = replies.filter((i) => i.status === "cancelled");
+        assert.deepEqual(
+          withdrawn.map((i) => [i.nativeItemRef?.nativeId, i.text]),
+          // Text cut mid-block is still buffered, so it is dropped before anything shows.
+          {
+            "streamed retry": ["msg_16"],
+            "cut mid-block": [],
+            "non-streaming fallback": ["msg_38", "msg_39", "msg_40"],
+          }[recovery].map((id) => [`${id}:text:0`, ""]),
+        );
+        assert.deepEqual(
+          replies.filter((i) => i.status !== "cancelled").map((i) => [i.status, i.text]),
+          [["completed", "gw-ok done"]],
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a steered turn's streamed cut-off text when the next message starts", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const turn = yield* h.startTurn("Audit the settings pages.");
+      yield* h.steerTurn(turn, "Include the hierarchy mock.");
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "steered-text" } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Cut off " },
+        }),
+        F.streamDelta({ type: "content_block_stop", index: 0 }),
+        F.streamDelta({ type: "message_stop" }),
+      ]);
+      yield* h.claude.emitAndWait(F.result({ result: "", terminalReason: "aborted_streaming" }));
+      yield* h.claude.emitAll([
+        F.assistantText("Audit finished after the steer.", { messageId: "after-steer" }),
+        F.result({ result: "Audit finished after the steer." }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      const cutOff = h.harness
+        .turnItems()
+        .find((i) => i.nativeItemRef?.nativeId === "steered-text:text:0");
+      assert.equal(cutOff?.type === "assistant_message" ? cutOff.text : undefined, "Cut off ");
+      assert.notEqual(cutOff?.status, "cancelled");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15892 #53514 tool non-execution metadata, failed web_search error text, Edit/Write diffs
   it.effect(
     "preserves tool non-execution metadata, WebSearch errors, and Edit/Write diff patches",

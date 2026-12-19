@@ -5654,7 +5654,7 @@ function buildAssistantArtifacts(input: {
   readonly nativeItemId: string;
   readonly text: string;
   readonly ordinal: number;
-  readonly status?: "running" | "completed" | "interrupted";
+  readonly status?: "running" | "completed" | "interrupted" | "cancelled";
   readonly startedAt: DateTime.Utc;
   readonly completedAt: DateTime.Utc;
   // A streamed message keeps its first timestamp across updates.
@@ -5831,6 +5831,8 @@ interface ActiveClaudeTurnContext {
     } | null;
     // The CLI repeats a notice that ends a prompt as the turn's result text.
     noticeTexts: Set<string>;
+    // A stopped or retried message; a later one before any result means Claude retried it.
+    abandonedMessageId: string | null;
   };
   readonly reasoning: {
     messageId: string | null;
@@ -10817,7 +10819,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly context: ActiveClaudeTurnContext;
           readonly nativeItemId: string;
           readonly text: string;
-          readonly status: "running" | "completed" | "interrupted";
+          readonly status: "running" | "completed" | "interrupted" | "cancelled";
           readonly startedAt: DateTime.Utc;
           readonly completedAt: DateTime.Utc;
           readonly createdAt?: DateTime.Utc;
@@ -10879,6 +10881,41 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 completedAt: yield* DateTime.now,
               });
             }),
+        });
+
+        // Text blocks of an abandoned attempt never get a snapshot; clients hide an empty cancelled reply.
+        const withdrawAbandonedText = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          nextMessageId: string,
+        ) {
+          const assistant = context.assistant;
+          const messageId = assistant.abandonedMessageId;
+          if (messageId === null || messageId === nextMessageId) return;
+          assistant.abandonedMessageId = null;
+          const prefix = `${messageId}:text:`;
+          const snapshotted = assistant.snapshotBlockIndex.get(messageId) ?? 0;
+          for (const [itemId, item] of assistant.streamItems) {
+            if (!itemId.startsWith(prefix) || Number(itemId.slice(prefix.length)) < snapshotted) {
+              continue;
+            }
+            assistant.streamItems.delete(itemId);
+            // Waits out an in-flight flush and drops the buffer; the deleted item emits nothing.
+            yield* assistantDeltas.complete({
+              turnId: context.nativeTurnId,
+              itemId,
+              emitEmpty: false,
+            });
+            if (!assistant.emittedNativeItemIds.delete(itemId)) continue;
+            yield* publishAssistantArtifacts({
+              context,
+              nativeItemId: itemId,
+              text: "",
+              status: "cancelled",
+              startedAt: item.startedAt,
+              createdAt: item.startedAt,
+              completedAt: yield* DateTime.now,
+            });
+          }
         });
 
         // Streamed text no snapshot will complete ends where the stream stopped.
@@ -12822,12 +12859,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const event = message.event;
             const reasoning = context.reasoning;
             if (event.type === "message_start") {
+              yield* withdrawAbandonedText(context, event.message.id);
               reasoning.messageId = event.message.id;
               reasoning.streamBlocks.clear();
               context.assistant.streamBlocks.clear();
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
               context.streamUsage = { messageId: event.message.id, usage };
               yield* emitContextUsage(context, usage, true);
+            } else if (event.type === "message_stop") {
+              context.assistant.abandonedMessageId = reasoning.messageId;
             } else if (event.type === "message_delta") {
               const usage: typeof event.usage | null | undefined = event.usage;
               const stream = context.streamUsage;
@@ -12919,6 +12959,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return;
           }
+          // A steer's aborted_streaming result keeps its cut-off text; only a retry inside one request is abandoned.
+          if (message.type === "result") context.assistant.abandonedMessageId = null;
           // Snapshot text the stream did not deliver, once any of it streamed.
           const unstreamedSnapshotText: Array<string> = [];
           let streamedSnapshotReply: NonNullable<
@@ -12930,6 +12972,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !context.reasoning.snapshots.has(message.uuid)
           ) {
             context.reasoning.snapshots.add(message.uuid);
+            // Claude's non-streaming fallback answers with no stream events after the last attempt.
+            if (message.message.model !== "<synthetic>") {
+              yield* withdrawAbandonedText(context, message.message.id);
+            }
             // The SDK snapshots each completed block; count thinking blocks separately to preserve streamed ids.
             for (const block of message.message.content) {
               if (block.type === "text") {
@@ -13276,6 +13322,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (message.type === "system" && message.subtype === "api_retry") {
+            context.assistant.abandonedMessageId ??= context.reasoning.messageId;
             const updatedAt = yield* DateTime.now;
             const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
             const retry: OrchestrationV2ProviderRetry = {
@@ -16084,6 +16131,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 streamItems: new Map(),
                 lastReply: null,
                 noticeTexts: new Set(),
+                abandonedMessageId: null,
               },
               reasoning: {
                 messageId: null,
