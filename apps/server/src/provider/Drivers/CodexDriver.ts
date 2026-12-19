@@ -40,11 +40,17 @@ import {
   makeCodexAppServerHelper,
   makePendingCodexProvider,
   makeCodexSkillsProbe,
+  probeCodexAppServerProvider,
   probeCodexUsageLimits,
   shouldRefreshCodexProviderOnInterval,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import {
+  CodexUsageRouteEvidence,
+  codexUsageRouteEvidence,
+  refusedCodexUsageRoute,
+} from "../codexUsageRoute.ts";
 import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
@@ -325,12 +331,37 @@ export const CodexDriver: ProviderDriver<
         ),
     });
 
+    // Only the latest probe's machine-level config proves a route; a failed one proves none.
+    let probes = 0;
+    let usageRoute = new CodexUsageRouteEvidence(
+      refusedCodexUsageRoute("Codex has not been checked yet."),
+      undefined,
+    );
+    const probeWithUsageRoute = (input: Parameters<typeof probeCodexAppServerProvider>[0]) =>
+      Effect.suspend(() => {
+        const probe = ++probes;
+        return probeCodexAppServerProvider(input).pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (probe !== probes) return;
+              usageRoute = codexUsageRouteEvidence(
+                exit._tag === "Success" && "usageRoute" in exit.value
+                  ? exit.value.usageRoute
+                  : undefined,
+                environment,
+                processEnv,
+              );
+            }),
+          ),
+        );
+      });
+
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
+          checkCodexProviderStatus(effectiveConfig, probeWithUsageRoute, processEnv).pipe(
             Effect.provideService(Scope.Scope, providerScope),
           ),
           currentCatalog,
@@ -571,6 +602,7 @@ export const CodexDriver: ProviderDriver<
       orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,
+      usageLimitRoute: Effect.sync(() => usageRoute),
     } satisfies ProviderInstance;
   }),
 };

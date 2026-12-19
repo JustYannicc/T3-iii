@@ -80,6 +80,11 @@ export interface ProviderInstance {
   readonly auth?: ProviderAuthController;
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: string;
+  /**
+   * Driver-specific evidence of where this instance sends its own client key, which a usage
+   * limit source interprets. Server-only: it never reaches a snapshot.
+   */
+  readonly usageLimitRoute?: Effect.Effect<unknown>;
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
       readonly cwd: string;

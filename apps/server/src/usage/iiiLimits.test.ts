@@ -157,29 +157,34 @@ describe("iiiQuotaAccounts", () => {
           },
         ],
       },
+    ]);
+  });
+
+  it("shows only the bound driver's pool, so two sources on one gateway never repeat one", () => {
+    const both = answer({
+      display: {
+        windows: [
+          window({}),
+          window({ provider: "codex", id: "primary", kind: "session", effectiveUsedPercent: 30 }),
+        ],
+      },
+    });
+    const codex = {
+      instanceId: ProviderInstanceId.make("pool-codex"),
+      driver: ProviderDriverKind.make("codex"),
+    };
+    expect(iiiQuotaAccounts(both, bound).map(({ label }) => label)).toEqual(["Claude pool"]);
+    expect(iiiQuotaAccounts(both, codex)).toEqual([
       {
         id: "iii-codex",
         label: "Codex pool",
+        providerInstanceId: "pool-codex",
         windows: [
           {
             id: "primary:session",
             kind: "session",
             label: "Session (estimate)",
             usedPercent: 30,
-            resetsAt: minutes(120),
-          },
-          {
-            id: "secondary:monthly",
-            kind: "monthly",
-            label: "Monthly (estimate)",
-            usedPercent: 100,
-            resetsAt: minutes(120),
-          },
-          {
-            id: "secondary:weekly",
-            kind: "weekly",
-            label: "Weekly (estimate)",
-            usedPercent: 20,
             resetsAt: minutes(120),
           },
         ],

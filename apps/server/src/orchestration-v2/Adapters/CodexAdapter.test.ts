@@ -1,5 +1,6 @@
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
+import { CodexTurnRoutes, type CodexTurnRouteReport } from "../../usage/CodexTurnRoutes.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
@@ -7555,6 +7556,7 @@ describe("CodexAdapter dispatch priority", () => {
   // Starts one native thread at the first priority, then runs a turn per priority on it.
   const runPriorities = Effect.fn("CodexAdapter.test.runPriorities")(function* (
     scenario: string,
+    /** A function answers each `config/read` in turn. */
     config: unknown,
     priorities: ReadonlyArray<ProviderAdapter.DispatchPriority>,
     client: FakeCodexClientOptions = {},
@@ -7566,7 +7568,10 @@ describe("CodexAdapter dispatch priority", () => {
         ...client,
         onRequest: (method, params, controller, defaultHandle) =>
           method === "config/read"
-            ? Effect.succeed({ config, origins: {} })
+            ? Effect.sync(() => ({
+                config: typeof config === "function" ? config() : config,
+                origins: {},
+              }))
             : (client.onRequest?.(method, params, controller, defaultHandle) ?? defaultHandle()),
       },
     });
@@ -7704,4 +7709,105 @@ describe("CodexAdapter dispatch priority", () => {
       assert.deepEqual(steps, [["thread/start normal"], ["turn/start"], ["turn/start"]]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+  describe("usage limit routes", () => {
+    const iiiGateway = (path = "/v1") => ({
+      model_provider: "gw",
+      model_providers: {
+        gw: {
+          name: "gw",
+          base_url: `https://127.0.0.1:1${path}`,
+          env_key: "GW_KEY",
+          http_headers: { "X-Signalbox-Priority": "normal" },
+        },
+      },
+    });
+    // Codex answers a load with the cwd and provider it loaded the thread with.
+    const loadsIn = (cwd: string): FakeCodexClientOptions => ({
+      onRequest: (method, _params, _controller, defaultHandle) =>
+        method === "thread/start" || method === "thread/resume"
+          ? defaultHandle().pipe(
+              Effect.map((response) => ({
+                ...(response as Record<string, unknown>),
+                cwd,
+                modelProvider: "gw",
+              })),
+            )
+          : defaultHandle(),
+    });
+    const withReports = <A, E, R>(
+      body: (reports: Array<CodexTurnRouteReport>) => Effect.Effect<A, E, R>,
+    ) => {
+      const reports: Array<CodexTurnRouteReport> = [];
+      return body(reports).pipe(
+        Effect.provideService(CodexTurnRoutes, {
+          report: (report) => Effect.sync(() => void reports.push(report)),
+          get: () => Effect.undefined,
+          forget: () => Effect.void,
+        }),
+      );
+    };
+    const routeReasons = (reports: ReadonlyArray<CodexTurnRouteReport>) =>
+      reports.map(({ route }) =>
+        route._tag === "Route" ? route.route.limitsUrl : `refused: ${route.reason}`,
+      );
+
+    it.effect("reports each turn's route under the load it ran on", () =>
+      withReports((reports) =>
+        Effect.gen(function* () {
+          yield* runPriorities(
+            "usage-route-relabel",
+            iiiGateway(),
+            ["normal", "high", "high"],
+            loadsIn("/workspace"),
+          );
+          assert.deepEqual(routeReasons(reports), [
+            "https://127.0.0.1:1/v1/iii/limits",
+            "https://127.0.0.1:1/v1/iii/limits",
+            "https://127.0.0.1:1/v1/iii/limits",
+          ]);
+          assert.equal(new Set(reports.map((report) => report.providerTurnId)).size, 3);
+          // The relabel before the second turn reloaded the thread, ending the first turn's load.
+          assert.deepEqual(yield* Effect.forEach(reports, (report) => report.loadIsCurrent), [
+            false,
+            true,
+            true,
+          ]);
+        }),
+      ).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("refuses a turn whose route moved after its thread loaded", () =>
+      withReports((reports) =>
+        Effect.gen(function* () {
+          let reads = 0;
+          yield* runPriorities(
+            "usage-route-moved",
+            () => iiiGateway(++reads === 1 ? "/v1" : "/moved/v1"),
+            ["normal", "normal"],
+            loadsIn("/workspace"),
+          );
+          assert.deepEqual(routeReasons(reports), [
+            "refused: The turn's route is not the one its thread loaded with.",
+            "refused: The turn's route is not the one its thread loaded with.",
+          ]);
+        }),
+      ).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("refuses a load Codex made in another cwd", () =>
+      withReports((reports) =>
+        Effect.gen(function* () {
+          yield* runPriorities(
+            "usage-route-other-cwd",
+            iiiGateway(),
+            ["normal"],
+            loadsIn("/elsewhere"),
+          );
+          assert.deepEqual(routeReasons(reports), [
+            "refused: The turn's route is not the one its thread loaded with.",
+          ]);
+        }),
+      ).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+  });
 });
