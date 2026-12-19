@@ -35,6 +35,28 @@ CODEX_HOME=~/.codex_personal codex login
 
 To switch accounts mid-thread, pick another compatible Codex instance sharing the same **CODEX_HOME path** from the model picker.
 
+## Your own model endpoint
+
+To send Codex's model traffic to an OpenAI Responses-compatible gateway, give a Codex instance its own **CODEX_HOME path** whose `config.toml` selects the gateway:
+
+```toml
+model_provider = "gateway"
+
+[model_providers.gateway]
+name = "My gateway"
+base_url = "https://gateway.example.com/v1"
+wire_api = "responses"
+env_key = "GATEWAY_API_KEY"
+supports_websockets = true
+```
+
+- Add `GATEWAY_API_KEY` under the instance's **Environment variables** and mark it Sensitive. Codex sends it as `Authorization: Bearer`.
+- Add the gateway's model IDs with **Add custom model**.
+- Set `supports_websockets = false` if the gateway only streams over HTTP.
+- If the gateway uses a private certificate authority, set `CODEX_CA_CERTIFICATE` to its PEM file.
+
+A ChatGPT account connected through T3 Code always talks to OpenAI directly.
+
 ## Connect a ChatGPT account
 
 T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open **Settings → Providers → Add provider → Codex** and choose **Connect a ChatGPT account instead**. Connections you made earlier keep working as before.

@@ -70,4 +70,6 @@ Create a separate Claude instance with its own config directory (e.g. `~/.claude
 | `ANTHROPIC_AUTH_TOKEN` | Your OpenRouter API key (mark Sensitive) |
 | `ANTHROPIC_API_KEY`    | Explicitly empty                         |
 
+The same variables work for any Anthropic Messages-compatible gateway. Use `ANTHROPIC_API_KEY` instead if it expects the `x-api-key` header, and set `NODE_EXTRA_CA_CERTS` to a PEM file if it uses a private certificate authority.
+
 Add unlisted OpenRouter models via **Add custom model** in the instance settings. See the [OpenRouter Claude Code guide](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration) or [Claude Code Router](https://github.com/musistudio/claude-code-router) for local router setup.
