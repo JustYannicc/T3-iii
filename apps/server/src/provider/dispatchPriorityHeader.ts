@@ -7,7 +7,7 @@ import { customClaudeApiEndpointHost } from "./Drivers/ClaudeSkills.ts";
  * `normal` to an explicitly configured custom endpoint. Any other value, such as `low` for
  * spare-capacity work, is the user's and stays as configured.
  */
-export const DISPATCH_PRIORITY_HEADER = "X-Signalbox-Priority";
+const DISPATCH_PRIORITY_HEADER = "X-Signalbox-Priority";
 const OPT_IN_VALUE = "normal";
 
 const isPriorityHeader = (name: string) =>
@@ -89,7 +89,8 @@ export function codexDispatchHeaderConfig(
     name === undefined ||
     matches.length !== 1 ||
     name.includes(".") ||
-    headers[name] !== OPT_IN_VALUE ||
+    typeof headers[name] !== "string" ||
+    headers[name].trim().toLowerCase() !== OPT_IN_VALUE ||
     (isRecord(provider.env_http_headers) &&
       Object.keys(provider.env_http_headers).some(isPriorityHeader))
   ) {

@@ -28,7 +28,12 @@ type Message = Pick<
   OrchestrationV2ConversationMessage,
   "id" | "createdAt" | "createdBy" | "scheduledTaskId" | "notification" | "senderThreadId"
 > &
-  Partial<Pick<OrchestrationV2ConversationMessage, "linkedSender">>;
+  Partial<
+    Pick<
+      OrchestrationV2ConversationMessage,
+      "linkedSender" | "creationSource" | "delegatedCompletion"
+    >
+  >;
 type Thread = Pick<OrchestrationV2AppThread, "id" | "lineage">;
 
 /** The projection reads inheritance needs; `ProjectionStoreV2` provides them. */
@@ -51,7 +56,7 @@ export interface DispatchPriorityRecords {
 }
 
 /** Where a turn's priority comes from: its own start, or the work that started it. */
-export type DispatchOrigin =
+type DispatchOrigin =
   | { readonly priority: DispatchPriority }
   | { readonly inheritRun: { readonly threadId: ThreadId; readonly runId: RunId } }
   /** The run the thread was on when this one was asked for. */
@@ -64,7 +69,7 @@ export type DispatchOrigin =
  * watch wakes are normal. Agent-started work, retries and continuations take the priority of
  * what started them. Nothing is low: T3 has no turns that run only on spare capacity.
  */
-export const dispatchOrigin = (run: Run, message: Message | undefined): DispatchOrigin => {
+const dispatchOrigin = (run: Run, message: Message | undefined): DispatchOrigin => {
   if (run.manualContinuationOfRunId !== undefined) return { priority: "high" };
   const continued = run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
   if (continued !== undefined) {
@@ -76,10 +81,18 @@ export const dispatchOrigin = (run: Run, message: Message | undefined): Dispatch
       priority: isManualRunMessage(message.id, message.scheduledTaskId) ? "high" : "normal",
     };
   }
-  if (message.createdBy === "user") return { priority: "high" };
+  // The server sends a question's answer as the user, whoever answered it, even an agent.
+  if (message.createdBy === "user" && message.creationSource !== "server") {
+    return { priority: "high" };
+  }
   // Only workflow steps send as the system.
   if (message.createdBy === "system") return { priority: "normal" };
   if (message.notification?.source.kind === "monitor") return { priority: "normal" };
+  // A wake or delegated result continues the run whose work produced it.
+  const sourceRunId = message.delegatedCompletion?.parentRunId ?? message.notification?.sourceRunId;
+  if (sourceRunId !== undefined && sourceRunId !== run.id) {
+    return { inheritRun: { threadId: run.threadId, runId: sourceRunId } };
+  }
   if (message.senderThreadId !== undefined) {
     return { inheritThread: { threadId: message.senderThreadId, asOf: message.createdAt } };
   }
@@ -139,8 +152,15 @@ export const resolveDispatchPriority = Effect.fn("DispatchPriority.resolve")(
       if ("inheritRun" in origin) {
         next = yield* store.getRun(origin.inheritRun.threadId, origin.inheritRun.runId);
       } else if ("inheritThread" in origin) {
+        const current = run;
         yield* loadThread(origin.inheritThread.threadId);
-        next = latestRun(runs, requestedBy(origin.inheritThread.asOf));
+        // A thread that sends to itself means the runs before this one.
+        next = latestRun(
+          runs,
+          (candidate) =>
+            requestedBy(origin.inheritThread.asOf)(candidate) &&
+            (candidate.threadId !== current.threadId || candidate.ordinal < current.ordinal),
+        );
       } else {
         const ordinal = run.ordinal;
         if (thread.id !== run.threadId) yield* loadThread(run.threadId);

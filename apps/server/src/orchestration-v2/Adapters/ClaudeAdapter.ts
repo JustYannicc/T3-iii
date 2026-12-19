@@ -2151,7 +2151,16 @@ export const makeClaudeQueryRunner = (
                 stage: "decoded",
                 payload: {
                   type: "query.apply_flag_settings",
-                  settings,
+                  // An env block can carry credentials, such as headers for a gateway.
+                  settings:
+                    settings.env == null
+                      ? settings
+                      : {
+                          ...settings,
+                          env: Object.fromEntries(
+                            Object.keys(settings.env).map((name) => [name, "<redacted>"]),
+                          ),
+                        },
                 },
               }),
             ),
@@ -15322,7 +15331,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (target !== (live.dispatchHeaders === undefined ? template : live.dispatchHeaders)) {
             const applied = yield* live.query
               .applyFlagSettings({ env: { ANTHROPIC_CUSTOM_HEADERS: target } })
-              .pipe(Effect.isSuccess);
+              .pipe(
+                Effect.timeoutOption(CLAUDE_LIVE_SELECTION_TIMEOUT_MS),
+                Effect.map(Option.isSome),
+                Effect.orElseSucceed(() => false),
+              );
             live.dispatchHeaders = applied ? target : null;
             if (!applied) {
               yield* Effect.logWarning("Claude dispatch priority not applied.");

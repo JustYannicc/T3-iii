@@ -1491,13 +1491,13 @@ export const layer: Layer.Layer<
         return;
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
+      if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const dispatchPriority = yield* resolveDispatchPriority(projectionStore, {
         thread: projection.thread,
         runs: projection.runs,
         run,
         message,
       });
-      if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );

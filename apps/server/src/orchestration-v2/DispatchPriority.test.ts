@@ -183,17 +183,35 @@ describe("resolveDispatchPriority", () => {
         { usageLimitContinuationOfRunId: first.id },
       );
       assert.strictEqual(yield* priorityOf(scheduled, retry), "normal");
-      const wake = addRun(scheduled, 3, { createdBy: "agent" });
+      addRun(scheduled, 3, { createdBy: "user" });
+      // The scheduled run's background work finishes after a person's prompt.
+      const wake = addRun(scheduled, 4, {
+        createdBy: "agent",
+        notification: {
+          source: { kind: "command" },
+          sourceRunId: first.id,
+          outcome: "completed",
+          summary: "Command finished",
+        },
+      });
       assert.strictEqual(yield* priorityOf(scheduled, wake), "normal");
-      const compaction = addRun(scheduled, 4, { createdBy: "agent" });
-      assert.strictEqual(yield* priorityOf(scheduled, compaction), "normal");
+      // The server sends any answer to a question as the user, including an agent's.
+      const answer = addRun(scheduled, 5, { createdBy: "user", creationSource: "server" });
+      assert.strictEqual(yield* priorityOf(scheduled, answer), "normal");
       const resumed = addRun(
         scheduled,
-        5,
+        6,
         { createdBy: "agent" },
         { manualContinuationOfRunId: first.id },
       );
       assert.strictEqual(yield* priorityOf(scheduled, resumed), "high");
+
+      const handoff = thread("handoff");
+      addRun(handoff, 1, { createdBy: "user" });
+      const moved = addRun(handoff, 2, { createdBy: "agent", senderThreadId: handoff.thread.id });
+      assert.strictEqual(yield* priorityOf(handoff, moved), "high");
+      const compaction = addRun(handoff, 3, { createdBy: "agent" });
+      assert.strictEqual(yield* priorityOf(handoff, compaction), "high");
     }),
   );
 
