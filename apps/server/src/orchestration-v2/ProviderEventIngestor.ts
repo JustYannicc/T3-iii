@@ -35,7 +35,7 @@ import {
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import { UsageLimitResetFallback, usageLimitTurnKey } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isLaunchNoticeItem } from "./NotificationMailbox.ts";
@@ -703,6 +703,12 @@ export const layer: Layer.Layer<
             }
             case "provider_turn.updated":
               if (yield* repeatsEndedRootTurn(input, input.event)) return [];
+              if (!isEndedProviderTurn(input.event.providerTurn.status)) {
+                yield* usageLimitResets.noteTurnStarted(
+                  input.providerInstanceId,
+                  usageLimitTurnKey(input.providerSessionId, input.event.providerTurn.id),
+                );
+              }
               return [
                 ...(isEndedProviderTurn(input.event.providerTurn.status)
                   ? yield* dismissNativeRequests(
@@ -853,7 +859,12 @@ export const layer: Layer.Layer<
                 )),
                 ...(yield* endRootProviderTurn(input, input.event)),
               ];
+              const turnKey = usageLimitTurnKey(
+                input.providerSessionId,
+                input.event.providerTurnId,
+              );
               if (input.event.status !== "failed") {
+                yield* usageLimitResets.forgetTurn(turnKey);
                 return ended;
               }
               const occurredAt = yield* DateTime.now;
@@ -870,7 +881,7 @@ export const layer: Layer.Layer<
                   : undefined;
               const hubResetAt =
                 endpoint === undefined
-                  ? null
+                  ? yield* usageLimitResets.forgetTurn(turnKey).pipe(Effect.as(null))
                   : yield* Effect.gen(function* () {
                       // The failing run's model, which may differ from a selection changed mid-turn.
                       const { runs } =
@@ -879,14 +890,30 @@ export const layer: Layer.Layer<
                           : yield* projections.getThreadRecords(input.threadId, ["runs"], {
                               runIds: [input.runId],
                             });
-                      return (
-                        runs[0]?.modelSelection ??
-                        (yield* projections.getThread(input.threadId)).modelSelection
-                      ).model;
+                      const { providerSessions } = yield* projections.getThreadRecords(
+                        input.threadId,
+                        ["providerSessions"],
+                      );
+                      return {
+                        model: (
+                          runs[0]?.modelSelection ??
+                          (yield* projections.getThread(input.threadId)).modelSelection
+                        ).model,
+                        cwd: providerSessions.find(
+                          (session) => session.id === input.providerSessionId,
+                        )?.cwd,
+                      };
                     }).pipe(
-                      Effect.orElseSucceed(() => null),
-                      Effect.flatMap((model) =>
-                        usageLimitResets.resetAt(input.event.driver, endpoint, model),
+                      Effect.orElseSucceed(() => ({ model: null, cwd: undefined })),
+                      Effect.flatMap(({ model, cwd }) =>
+                        usageLimitResets.resetAt({
+                          driver: input.event.driver,
+                          instanceId: input.providerInstanceId,
+                          endpoint,
+                          model,
+                          cwd,
+                          turnKey,
+                        }),
                       ),
                     );
               const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };

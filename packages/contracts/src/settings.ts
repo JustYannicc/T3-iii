@@ -1021,6 +1021,8 @@ export const UsageLimitSourceConfig = Schema.Struct({
     secretSetting,
   ),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** An iii limits source reads with this instance's own key and serves only its recovery. */
+  providerInstanceId: Schema.optional(ProviderInstanceId),
 });
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
 

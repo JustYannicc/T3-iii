@@ -1,0 +1,339 @@
+import type {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ServerSettings,
+  UsageLimitSourceConfig,
+  UsageLimitSourceId,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as HttpClientError from "effect/http/HttpClientError";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+
+import {
+  decodeIiiLimitsJson,
+  iiiQuotaAccounts,
+  iiiRecoveryResetAt,
+  isIiiLimitsUrl,
+  normalizeIiiLimitsUrl,
+  retryAfterMs,
+  type IiiReading,
+} from "./iiiLimits.ts";
+import * as ClientBinding from "./UsageLimitClientBinding.ts";
+
+/** The last good iii answer of a source, kept on the server: it is bound to a credential. */
+export interface IiiBoundReading extends IiiReading {
+  readonly instanceId: ProviderInstanceId;
+  readonly fingerprint: string;
+}
+
+export const iiiSourceConfigs = (settings: Pick<ServerSettings, "usageLimitSources"> | null) =>
+  Object.entries(settings?.usageLimitSources ?? {}).filter(
+    ([, config]) => config.enabled && config.kind === "http" && isIiiLimitsUrl(config.url),
+  );
+
+export const isIiiSource = (config: UsageLimitSourceConfig) =>
+  config.kind === "http" && isIiiLimitsUrl(config.url);
+
+const MAX_ANSWER_BYTES = 1024 * 1024;
+
+const readAnswer = Effect.fn("IiiLimitsSource.readAnswer")(function* (
+  response: HttpClientResponse.HttpClientResponse,
+) {
+  if (response.status !== 200) {
+    return {
+      _tag: "Status" as const,
+      status: response.status,
+      retryAfter: response.headers["retry-after"],
+    };
+  }
+  let bytes = 0;
+  const text = yield* response.stream.pipe(
+    Stream.mapEffect((chunk) => {
+      bytes += chunk.byteLength;
+      return bytes > MAX_ANSWER_BYTES
+        ? Effect.fail(
+            new HttpClientError.DecodeError({
+              request: response.request,
+              response,
+              description: "iii limits answer exceeds 1 MiB.",
+            }),
+          )
+        : Effect.succeed(chunk);
+    }),
+    Stream.decodeText(),
+    Stream.runFold(
+      () => "",
+      (text, chunk) => text + chunk,
+    ),
+  );
+  return { _tag: "Answer" as const, answer: yield* decodeIiiLimitsJson(text) };
+});
+
+const NOT_READY = "Quota is not ready yet. T3 Code checks again in a moment.";
+const UNAVAILABLE =
+  "Quota is unavailable for now. Refresh later or wait for the next automatic check.";
+
+/**
+ * Reads `GET /v1/iii/limits` for sources bound to a provider instance. Only the instance's own key,
+ * proven by its binding, is ever sent, and only to the URL its endpoint implies. Every refusal
+ * drops the kept answer, so neither the display nor recovery can act on it.
+ */
+export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (deps: {
+  readonly lastSnapshot: (id: string) => Effect.Effect<UsageLimitSourceSnapshot | undefined>;
+  readonly sameConfig: (left: UsageLimitSourceConfig, right: UsageLimitSourceConfig) => boolean;
+  /** Re-reads one source, serialized with refreshes, once its gateway said it would be ready. */
+  readonly retry: (id: UsageLimitSourceId, config: UsageLimitSourceConfig) => Effect.Effect<void>;
+}) {
+  const http = yield* HttpClient.HttpClient;
+  const clientBinding = yield* ClientBinding.UsageLimitClientBinding;
+  const scope = yield* Effect.scope;
+  const readingsRef = yield* Ref.make<ReadonlyMap<string, IiiBoundReading>>(new Map());
+  // A wait the gateway asked for holds only for the configuration it was asked under.
+  const backoffRef = yield* Ref.make<
+    ReadonlyMap<string, { readonly until: number; readonly config: UsageLimitSourceConfig }>
+  >(new Map());
+  const retries = new Map<string, Fiber.Fiber<void>>();
+
+  const setReading = (id: string, reading: IiiBoundReading | undefined) =>
+    Ref.update(readingsRef, (readings) => {
+      const next = new Map(readings);
+      if (reading) next.set(id, reading);
+      else next.delete(id);
+      return next;
+    });
+  const setBackoff = (id: string, wait?: { until: number; config: UsageLimitSourceConfig }) =>
+    Ref.update(backoffRef, (backoff) => {
+      const next = new Map(backoff);
+      if (wait === undefined) next.delete(id);
+      else next.set(id, wait);
+      return next;
+    });
+  const cancelRetry = Effect.fnUntraced(function* (id: string) {
+    const pending = retries.get(id);
+    retries.delete(id);
+    if (pending) yield* Fiber.interrupt(pending);
+  });
+
+  const read = Effect.fn("IiiLimitsSource.read")(function* (
+    id: UsageLimitSourceId,
+    config: UsageLimitSourceConfig,
+    base: Omit<UsageLimitSourceSnapshot, "accounts">,
+    options?: { readonly retry?: boolean },
+  ) {
+    const fail = (error: string) =>
+      setReading(id, undefined).pipe(Effect.as({ ...base, accounts: [], error }));
+    if (config.managementKey !== "") {
+      return yield* fail("An iii limits source sends its instance's own key; remove its token.");
+    }
+    if (!config.providerInstanceId) {
+      return yield* fail("Bind this iii limits source to a provider instance.");
+    }
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const backoff = (yield* Ref.get(backoffRef)).get(id);
+    if (backoff !== undefined && !deps.sameConfig(backoff.config, config)) {
+      yield* setBackoff(id);
+      yield* cancelRetry(id);
+    } else if (backoff !== undefined && now < backoff.until) {
+      return (yield* deps.lastSnapshot(id)) ?? (yield* fail(NOT_READY));
+    }
+    const binding = yield* clientBinding.resolve(config.providerInstanceId);
+    if (binding._tag === "Refused") return yield* fail(binding.reason);
+    const { client } = binding;
+    if (normalizeIiiLimitsUrl(config.url) !== client.limitsUrl) {
+      return yield* fail("The URL is not the limits URL of the bound instance's endpoint.");
+    }
+    // This read supersedes a retry still waiting for the gateway.
+    if (!options?.retry) yield* cancelRetry(id);
+    const request = HttpClientRequest.get(client.limitsUrl).pipe(
+      HttpClientRequest.setHeader("Accept", "application/json"),
+      HttpClientRequest.setHeader(
+        client.header,
+        client.header === "authorization"
+          ? `Bearer ${Redacted.value(client.key)}`
+          : Redacted.value(client.key),
+      ),
+    );
+    const response = yield* http
+      .execute(request)
+      .pipe(
+        Effect.flatMap(readAnswer),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.timeout("10 seconds"),
+        Effect.result,
+      );
+    if (response._tag === "Failure") return yield* fail("Could not read the iii limits source.");
+    if (response.success._tag === "Status") {
+      const { status, retryAfter } = response.success;
+      if (status === 401 || status === 403) {
+        yield* setBackoff(id);
+        return yield* fail("The iii gateway refused the instance's key.");
+      }
+      if (status !== 429 && status !== 503) {
+        return yield* fail("Could not read the iii limits source.");
+      }
+      const wait = retryAfterMs(retryAfter, now);
+      yield* setBackoff(id, { until: now + wait, config });
+      // A cold gateway answers 503 until its first reading; one timed retry lets the first
+      // screen fill in. A retry that is refused again ends the wait until the next normal read.
+      if (status === 503 && !options?.retry) {
+        const fiber = yield* Effect.sleep(wait).pipe(
+          Effect.andThen(Effect.sync(() => retries.delete(id))),
+          Effect.andThen(deps.retry(id, config)),
+          Effect.forkIn(scope),
+        );
+        retries.set(id, fiber);
+        return yield* fail(NOT_READY);
+      }
+      return yield* fail(UNAVAILABLE);
+    }
+    yield* setBackoff(id);
+    const { answer } = response.success;
+    yield* setReading(id, {
+      instanceId: config.providerInstanceId,
+      fingerprint: client.fingerprint,
+      answer,
+      fetchedAt: now,
+    });
+    return {
+      ...base,
+      accounts: [],
+      quotaAccounts: iiiQuotaAccounts(answer, {
+        instanceId: config.providerInstanceId,
+        driver: client.driver,
+      }),
+    } satisfies UsageLimitSourceSnapshot;
+  });
+
+  /** Drops what removed or disabled sources kept, including a retry still waiting. */
+  const prune = Effect.fn("IiiLimitsSource.prune")(function* (
+    settings: Pick<ServerSettings, "usageLimitSources"> | null,
+  ) {
+    const live = new Set(iiiSourceConfigs(settings).map(([id]) => id));
+    yield* Ref.update(
+      readingsRef,
+      (readings) => new Map([...readings].filter(([id]) => live.has(id))),
+    );
+    yield* Ref.update(
+      backoffRef,
+      (backoff) => new Map([...backoff].filter(([id]) => live.has(id))),
+    );
+    for (const id of retries.keys()) {
+      if (!live.has(id)) yield* cancelRetry(id);
+    }
+  });
+
+  const readings = Effect.fnUntraced(function* (
+    settings: Pick<ServerSettings, "usageLimitSources"> | null,
+    instanceId: ProviderInstanceId,
+  ) {
+    const ids = iiiSourceConfigs(settings).flatMap(([id, config]) =>
+      config.providerInstanceId === instanceId ? [id] : [],
+    );
+    const kept = yield* Ref.get(readingsRef);
+    return {
+      bound: ids.length > 0,
+      readings: ids.flatMap((id) => {
+        const reading = kept.get(id);
+        return reading?.instanceId === instanceId ? [reading] : [];
+      }),
+    };
+  });
+
+  return { read, prune, readings };
+});
+
+export interface IiiRecoveryInput {
+  readonly driver: ProviderDriverKind;
+  readonly instanceId: ProviderInstanceId;
+  /** Origin the instance's live snapshot sends requests to. */
+  readonly endpoint: string;
+  readonly model: string | null;
+  /** Where the failed turn ran; its project settings can replace the credential. */
+  readonly cwd: string | undefined;
+  readonly turnKey: string;
+}
+
+const MAX_TRACKED_TURNS = 256;
+
+/**
+ * Recovery for instances bound to an iii source. A turn's binding is recorded when it starts and
+ * must still hold, unchanged, when it fails; the answer used must have been read with that key.
+ */
+export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources: {
+  readonly refresh: Effect.Effect<void>;
+  readonly iiiReadings: (instanceId: ProviderInstanceId) => Effect.Effect<{
+    readonly bound: boolean;
+    readonly readings: ReadonlyArray<IiiBoundReading>;
+  }>;
+}) {
+  const binding = yield* ClientBinding.UsageLimitClientBinding;
+  // The fingerprint each tracked turn started under; null when no binding could be proven.
+  const turns = new Map<string, string | null>();
+
+  const boundClient = (instanceId: ProviderInstanceId, cwd?: string) =>
+    binding
+      .resolve(instanceId, { cwd })
+      .pipe(Effect.map((bound) => (bound._tag === "Bound" ? bound.client : null)));
+
+  // Runs for every running-turn update, so it stays untraced and returns early.
+  const noteTurnStarted = Effect.fnUntraced(function* (
+    instanceId: ProviderInstanceId,
+    turnKey: string,
+  ) {
+    if (turns.has(turnKey) || !(yield* sources.iiiReadings(instanceId)).bound) return;
+    // Read now, not later in a fork, so a key changed after the turn began cannot pass as its own.
+    const fingerprint = yield* boundClient(instanceId).pipe(
+      Effect.map((client) => client?.fingerprint ?? null),
+      Effect.timeout("2 seconds"),
+      Effect.orElseSucceed(() => null),
+    );
+    turns.set(turnKey, fingerprint);
+    for (const key of turns.keys()) {
+      if (turns.size <= MAX_TRACKED_TURNS) break;
+      turns.delete(key);
+    }
+  });
+
+  const takeTurn = (turnKey: string) =>
+    Effect.sync(() => {
+      const fingerprint = turns.get(turnKey);
+      turns.delete(turnKey);
+      return fingerprint;
+    });
+
+  const resetAt = Effect.fn("IiiRecovery.resetAt")(function* (
+    input: IiiRecoveryInput,
+    startedWith: string | null | undefined,
+  ) {
+    if (startedWith === undefined || startedWith === null) return null;
+    const client = yield* boundClient(input.instanceId, input.cwd);
+    if (
+      client === null ||
+      client.fingerprint !== startedWith ||
+      URL.parse(client.limitsUrl)?.origin !== input.endpoint
+    ) {
+      return null;
+    }
+    // The pool usually ran out after the last read, so the kept answer still shows room.
+    yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
+    const readings = (yield* sources.iiiReadings(input.instanceId)).readings.filter(
+      (reading) => reading.fingerprint === client.fingerprint,
+    );
+    if (readings.length !== 1) return null;
+    return iiiRecoveryResetAt(
+      readings[0]!,
+      input.model,
+      DateTime.toEpochMillis(yield* DateTime.now),
+    );
+  });
+
+  const forgetTurn = (turnKey: string) => Effect.asVoid(takeTurn(turnKey));
+
+  return { noteTurnStarted, takeTurn, forgetTurn, resetAt };
+});

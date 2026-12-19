@@ -5,6 +5,7 @@ import {
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
   type ProviderDriverKind,
+  type ProviderInstanceId,
   type ServerSettings,
   UsageLimitSourceConfig,
   settingsSecretLiteral,
@@ -33,6 +34,14 @@ import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import {
+  iiiSourceConfigs,
+  isIiiSource,
+  makeIiiLimitsSource,
+  makeIiiRecovery,
+  type IiiBoundReading,
+  type IiiRecoveryInput,
+} from "./iiiLimitsSource.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -70,6 +79,11 @@ export class UsageLimitSources extends Context.Service<
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
+    /** Whether an enabled iii source is bound to the instance, and its sources' last good answers. */
+    readonly iiiReadings: (instanceId: ProviderInstanceId) => Effect.Effect<{
+      readonly bound: boolean;
+      readonly readings: ReadonlyArray<IiiBoundReading>;
+    }>;
   }
 >()("t3/usage/UsageLimitSources") {}
 
@@ -150,14 +164,29 @@ function samePlainValue(left: unknown, right: unknown): boolean {
 }
 
 function watchedUsageLimitSettings(
-  settings: Pick<ServerSettings, "usageLimitSources" | "secretProviders">,
+  settings: Pick<ServerSettings, "usageLimitSources" | "secretProviders" | "providerInstances">,
 ) {
-  const hasEnabledSecretSource = Object.values(settings.usageLimitSources).some(
-    (config) => config.enabled && typeof config.managementKey !== "string",
+  // An iii source reads with its instance's key, so that instance's edits must re-read it.
+  const bound = new Set(
+    iiiSourceConfigs(settings).flatMap(([, config]) =>
+      config.providerInstanceId ? [config.providerInstanceId] : [],
+    ),
   );
+  const hasEnabledSecretSource =
+    bound.size > 0 ||
+    Object.values(settings.usageLimitSources).some(
+      (config) => config.enabled && typeof config.managementKey !== "string",
+    );
   return {
     usageLimitSources: settings.usageLimitSources,
     ...(hasEnabledSecretSource ? { secretProviders: settings.secretProviders } : {}),
+    ...(bound.size > 0
+      ? {
+          providerInstances: Object.fromEntries(
+            [...bound].map((id) => [id, settings.providerInstances[id]]),
+          ),
+        }
+      : {}),
   };
 }
 
@@ -189,9 +218,17 @@ export const make = Effect.gen(function* () {
     PubSub.shutdown,
   );
 
+  const iii = yield* makeIiiLimitsSource({
+    lastSnapshot: (id) =>
+      Effect.map(Ref.get(stateRef), (sources) => sources.find((source) => source.id === id)),
+    sameConfig: samePlainValue,
+    retry: (id, config) => retryIiiSource(id, config),
+  });
+
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
+    options?: { readonly retry?: boolean },
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const url = URL.parse(config.url);
@@ -207,15 +244,18 @@ export const make = Effect.gen(function* () {
         : {}),
       // A token or query can scope the dataset, and neither may reach clients, so only an
       // anonymous bare URL names a source that environments share. Its path is kept as is.
+      // An iii answer depends on the key it was read with, so it is never shared either.
       ...(config.kind === "http" &&
       url &&
       /^https?:$/.test(url.protocol) &&
       !url.search &&
-      config.managementKey === ""
+      config.managementKey === "" &&
+      !isIiiSource(config)
         ? { endpoint: `${url.origin}${url.pathname}` }
         : {}),
       checkedAt,
     } as const;
+    if (isIiiSource(config)) return yield* iii.read(id, config, base, options);
     const managementKey = yield* readManagementKey(config);
     if (config.kind === "http") {
       if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
@@ -296,6 +336,7 @@ export const make = Effect.gen(function* () {
         },
         { concurrency: "unbounded" },
       );
+      yield* iii.prune(settings);
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
     },
     refreshLock.withPermits(1),
@@ -303,6 +344,24 @@ export const make = Effect.gen(function* () {
   );
   const refresh = refreshSources(false);
   const automaticRefresh = refreshSources(true);
+
+  // Background controls still apply, and a source edited or removed since is not read for it.
+  const retryIiiSource: (
+    id: UsageLimitSourceId,
+    config: UsageLimitSourceConfig,
+  ) => Effect.Effect<void> = Effect.fn("UsageLimitSources.retryIiiSource")(
+    function* (id: UsageLimitSourceId, config: UsageLimitSourceConfig) {
+      if (!(yield* backgroundPolicy.shouldRunScopeWork({ type: "provider-status" }))) return;
+      const settings = yield* settingsService.getSettings;
+      const current = settings.usageLimitSources[id];
+      if (!current?.enabled || !samePlainValue(current, config)) return;
+      const snapshot = yield* readSource(id, current, { retry: true });
+      const previous = yield* Ref.get(stateRef);
+      yield* publish(previous.map((source) => (source.id === id ? snapshot : source)));
+    },
+    refreshLock.withPermits(1),
+    Effect.ignoreCause({ log: true }),
+  );
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
@@ -398,9 +457,17 @@ export const make = Effect.gen(function* () {
 
   yield* refresh.pipe(Effect.forkScoped);
 
+  const iiiReadings = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+    const settings = yield* settingsService.getSettings.pipe(
+      Effect.orElseSucceed((): ServerSettings | null => null),
+    );
+    return yield* iii.readings(settings, instanceId);
+  });
+
   return {
     current: Ref.get(stateRef),
     consumeResetCredit,
+    iiiReadings,
     refresh,
     get streamChanges() {
       return Stream.unwrap(
@@ -445,22 +512,46 @@ export function hubPoolResetAt(
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
 }
 
+export type UsageLimitResetInput = IiiRecoveryInput;
+
+export const usageLimitTurnKey = (providerSessionId: string, providerTurnId: string) =>
+  `${providerSessionId}\u0000${providerTurnId}`;
+
 export class UsageLimitResetFallback extends Context.Reference<{
-  readonly resetAt: (
-    driver: ProviderDriverKind,
-    endpoint: string,
-    model: string | null,
-  ) => Effect.Effect<string | null>;
+  /** Records the credential binding a turn starts under, so recovery can prove it unchanged. */
+  readonly noteTurnStarted: (
+    instanceId: ProviderInstanceId,
+    turnKey: string,
+  ) => Effect.Effect<void>;
+  readonly forgetTurn: (turnKey: string) => Effect.Effect<void>;
+  readonly resetAt: (input: UsageLimitResetInput) => Effect.Effect<string | null>;
 }>("t3/usage/UsageLimitResetFallback", {
-  defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
+  defaultValue: () => ({
+    noteTurnStarted: () => Effect.void,
+    forgetTurn: () => Effect.void,
+    resetAt: () => Effect.succeed(null),
+  }),
 }) {}
 
 export const layerResetFallback = Layer.effect(
   UsageLimitResetFallback,
   Effect.gen(function* () {
     const sources = yield* UsageLimitSources;
+    const iii = yield* makeIiiRecovery(sources);
     return {
-      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
+      noteTurnStarted: iii.noteTurnStarted,
+      forgetTurn: iii.forgetTurn,
+      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* ({
+        driver,
+        endpoint,
+        model,
+        ...input
+      }) {
+        const startedWith = yield* iii.takeTurn(input.turnKey);
+        // A bound instance never falls back to a hub's management reading.
+        if ((yield* sources.iiiReadings(input.instanceId)).bound) {
+          return yield* iii.resetAt({ driver, endpoint, model, ...input }, startedWith);
+        }
         // Only the hub at the instance's endpoint serves its turns.
         const atEndpoint = Effect.map(sources.current, (current) =>
           current.filter((source) => source.origin === endpoint),
