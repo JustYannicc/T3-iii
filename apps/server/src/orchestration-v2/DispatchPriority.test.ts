@@ -31,6 +31,8 @@ interface Fixture {
   readonly messages: Map<MessageId, Message>;
   // Child thread or question id → the run that started it.
   readonly startedBy: Map<string, RunId>;
+  // Question id → who the server recorded as answering it.
+  readonly answeredBy: Map<string, "user" | "agent">;
 }
 
 const world = () => {
@@ -49,6 +51,7 @@ const world = () => {
       runs: [],
       messages: new Map(),
       startedBy: new Map(),
+      answeredBy: new Map(),
     };
     threads.set(threadId, fixture);
     return fixture;
@@ -106,8 +109,20 @@ const world = () => {
       ),
     subagentRunId: (threadId, { childThreadId, taskIds }) =>
       Effect.sync(() => threads.get(threadId)?.startedBy.get(taskIds[0] ?? childThreadId)),
-    requestRunId: (threadId, requestId) =>
-      Effect.sync(() => threads.get(threadId)?.startedBy.get(requestId)),
+    answeredRequest: (threadId, requestId) =>
+      Effect.sync(() => {
+        const fixture = threads.get(threadId);
+        const runId = fixture?.startedBy.get(requestId);
+        if (runId === undefined) return undefined;
+        const createdBy = fixture?.answeredBy.get(requestId);
+        return {
+          runId,
+          respondedBy:
+            createdBy === undefined
+              ? undefined
+              : { createdBy, creationSource: createdBy === "user" ? "web" : "mcp" },
+        };
+      }),
   };
   const priorityOf = (fixture: Fixture, run: Run) =>
     resolveDispatchPriority(records, {
@@ -222,58 +237,74 @@ describe("resolveDispatchPriority", () => {
     }),
   );
 
-  it.effect("follows a wake or answer to the run that started its work, not the latest run", () =>
+  it.effect("follows a wake or answer to the run that started its work, else stays normal", () =>
     Effect.gen(function* () {
       const { thread, addRun, priorityOf } = world();
-      const answer = (requestId: string, stamp: Partial<Message> = {}) => ({
+      const answer = (requestId: string) => ({
         createdBy: "user" as const,
         creationSource: "server" as const,
         id: MessageId.make(`async-answer:${requestId}`),
-        ...stamp,
       });
-      const subagentWake = (childThreadId: string) => ({
+      const wake = (
+        source: NonNullable<Message["notification"]>["source"],
+        originRunId?: RunId,
+      ) => ({
         createdBy: "agent" as const,
         creationSource: "provider" as const,
         notification: {
-          source: { kind: "subagent" as const, childThreadId: ThreadId.make(childThreadId) },
+          source,
           outcome: "completed" as const,
-          summary: "Subagent finished",
+          summary: "Background work finished",
+          ...(originRunId === undefined ? {} : { originRunId }),
         },
       });
 
-      // A schedule asks; the answer carries a person's stamp once the server records responders.
+      // A schedule asks and starts work; a person's unrelated prompt then runs.
       const automated = thread("automated");
-      automated.startedBy.set("question-1", addRun(automated, 1, scheduledMessage("scheduled")).id);
-      assert.strictEqual(
-        yield* priorityOf(
-          automated,
-          addRun(automated, 2, answer("question-1", { creationSource: "web" })),
-        ),
-        "high",
-      );
-      // An agent's answer, stamped as the agent, still continues the schedule that asked.
-      assert.strictEqual(
-        yield* priorityOf(
-          automated,
-          addRun(automated, 3, answer("question-1", { createdBy: "agent", creationSource: "mcp" })),
-        ),
-        "normal",
-      );
+      const asked = addRun(automated, 1, scheduledMessage("scheduled"));
+      for (const id of ["by-person", "by-agent", "older-record"])
+        automated.startedBy.set(id, asked.id);
+      automated.answeredBy.set("by-person", "user");
+      automated.answeredBy.set("by-agent", "agent");
+      addRun(automated, 2, { createdBy: "user", creationSource: "web" });
+      const rows = [
+        ["a person's recorded answer", answer("by-person"), "high"],
+        ["an agent's recorded answer", answer("by-agent"), "normal"],
+        ["an answer recorded before responders were", answer("older-record"), "normal"],
+        ["an answer to a question with no record", answer("missing"), "normal"],
+        ["a command wake naming the schedule", wake({ kind: "command" }, asked.id), "normal"],
+        ["a command wake naming no run", wake({ kind: "command" }), "normal"],
+        ["a mixed wake", wake({ kind: "background_task" }), "normal"],
+        [
+          "a subagent wake with no record",
+          wake({ kind: "subagent", childThreadId: ThreadId.make("unknown") }),
+          "normal",
+        ],
+      ] as const;
+      for (const [name, message, expected] of rows) {
+        assert.strictEqual(
+          yield* priorityOf(automated, addRun(automated, 3, message)),
+          expected,
+          name,
+        );
+      }
 
-      // A person's subagent wakes up after a schedule ran.
+      // A person's prompt starts work that wakes after a schedule ran.
       const human = thread("human");
       const prompted = addRun(human, 1, { createdBy: "user", creationSource: "web" });
       human.startedBy.set("child-of-person", prompted.id);
       addRun(human, 2, scheduledMessage("scheduled"));
-      assert.strictEqual(
-        yield* priorityOf(human, addRun(human, 3, subagentWake("child-of-person"))),
-        "high",
-      );
-      // No record names the run, so it falls back to the previous run.
-      assert.strictEqual(
-        yield* priorityOf(human, addRun(human, 4, subagentWake("unknown-child"))),
-        "high",
-      );
+      const humanRows = [
+        ["the person's command wake", wake({ kind: "command" }, prompted.id), "high"],
+        [
+          "the person's subagent wake",
+          wake({ kind: "subagent", childThreadId: ThreadId.make("child-of-person") }),
+          "high",
+        ],
+      ] as const;
+      for (const [name, message, expected] of humanRows) {
+        assert.strictEqual(yield* priorityOf(human, addRun(human, 3, message)), expected, name);
+      }
     }),
   );
 

@@ -1605,6 +1605,8 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   decision: Schema.optional(ProviderApprovalDecision),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
+  /** Who answered, as the server stamped the response. Read only for dispatch priority. */
+  respondedBy: Schema.optional(Schema.Struct(OrchestrationV2CreationFields)),
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
@@ -1704,6 +1706,8 @@ export type OrchestrationV2NotificationSource = typeof OrchestrationV2Notificati
 export const OrchestrationV2Notification = Schema.Struct({
   source: OrchestrationV2NotificationSource,
   sourceRunId: Schema.optional(RunId),
+  /** The run whose turn started the reported work, when the provider knows it. Read only for dispatch priority. */
+  originRunId: Schema.optional(RunId),
   outcome: OrchestrationV2NotificationOutcome,
   summary: TrimmedNonEmptyString,
   detail: Schema.optional(Schema.String),

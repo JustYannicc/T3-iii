@@ -7119,7 +7119,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly userTurns: ReadonlyMap<string, number>;
           readonly reports: ReadonlyMap<
             string,
-            ReadonlyMap<string, { readonly report: BackgroundWorkReport; readonly turn: number }>
+            ReadonlyMap<
+              string,
+              {
+                readonly report: BackgroundWorkReport;
+                readonly turn: number;
+                // The T3 run whose turn started the work, when the adapter saw it start there.
+                readonly runId: RunId | undefined;
+              }
+            >
           >;
         }>({ userTurns: new Map(), reports: new Map() });
         const backgroundedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -7127,21 +7135,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const nestedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         const isNestedSubagentTask = (taskId: string) =>
           Ref.get(nestedSubagentTaskIds).pipe(Effect.map((ids) => ids.has(taskId)));
-        const recordWakeReport = (
+        // Runs that started background tasks, from the turn whose tool call launched them.
+        const taskOriginRunIds = yield* Ref.make(new Map<string, RunId>());
+        const recordWakeReport = Effect.fnUntraced(function* (
           nativeThreadId: string,
           taskId: string,
           report: BackgroundWorkReport,
-        ) =>
-          Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => ({
+        ) {
+          const runId =
+            (yield* Ref.get(taskOriginRunIds)).get(taskId) ??
+            (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId)?.task.runId ??
+            undefined;
+          yield* Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => ({
             userTurns,
             reports: new Map(reports).set(
               nativeThreadId,
               new Map(reports.get(nativeThreadId)).set(taskId, {
                 report,
                 turn: userTurns.get(nativeThreadId) ?? 0,
+                runId,
               }),
             ),
           }));
+        });
         const startUserTurnForWakeReports = (nativeThreadId: string) =>
           Ref.update(wakeReportsByNativeThread, ({ userTurns, reports }) => {
             const turn = (userTurns.get(nativeThreadId) ?? 0) + 1;
@@ -12100,11 +12116,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return;
           }
           const reports = yield* takeWakeReports(nativeThreadId);
-          const notification = backgroundWorkNotification(
+          const reported = monitorEvent ? [] : [...(reports?.values() ?? [])];
+          const reportedNotification = backgroundWorkNotification(
             monitorEvent
               ? [{ kind: "monitor", outcome: "updated" }]
-              : [...(reports?.values() ?? [])].map((entry) => entry.report),
+              : reported.map((entry) => entry.report),
           );
+          // Only work that all started in one known run names it; mixed or unknown work names none.
+          const originRunId = reported[0]?.runId;
+          const notification =
+            reportedNotification === null ||
+            originRunId === undefined ||
+            reported.some((entry) => entry.runId !== originRunId)
+              ? reportedNotification
+              : { ...reportedNotification, originRunId };
           yield* Effect.logInfo("orchestration-v2.claude-wake-turn-detected", {
             providerSessionId: input.providerSessionId,
             threadId: route.threadId,
@@ -12394,6 +12419,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return false;
             }
             const toolUseId = message.tool_use_id?.trim() || undefined;
+            const originContext = input.activeContext;
+            if (toolUseId !== undefined && originContext?.toolCalls.has(toolUseId) === true) {
+              yield* Ref.update(taskOriginRunIds, (current) => {
+                const updated = new Map(current).set(message.task_id, originContext.input.runId);
+                for (const oldest of updated.keys()) {
+                  if (updated.size <= 64) break;
+                  updated.delete(oldest);
+                }
+                return updated;
+              });
+            }
             if (toolUseId !== undefined) {
               // A foreground command can move to the background later, so remember every one.
               yield* Ref.update(toolUseIdsByTaskId, (current) => {

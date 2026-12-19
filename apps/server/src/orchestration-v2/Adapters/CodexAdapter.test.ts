@@ -7743,4 +7743,59 @@ describe("CodexAdapter dispatch priority", () => {
       assert.deepEqual(steps, [["thread/start normal"], ["turn/start"], ["turn/start"]]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("wakes a background command with the run that started it, not a later one", () =>
+    Effect.gen(function* () {
+      const releaseCmd = yield* Deferred.make<void>();
+      let turns = 0;
+      const { thread, continuationRequests, continuationSignal } = yield* openCodexHarness({
+        scenario: "dispatch-priority-bg-origin-run",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            ++turns > 1
+              ? controller.emitTextTurn({ threadId, turnId, text: "Done." })
+              : Effect.gen(function* () {
+                  yield* controller.emitCommand({
+                    threadId,
+                    turnId,
+                    id: "bg-cmd",
+                    command: "sleep 20",
+                    processId: "4242",
+                    status: "inProgress",
+                  });
+                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                  yield* controller.schedule(
+                    Deferred.await(releaseCmd).pipe(
+                      Effect.andThen(
+                        controller.emitCommand({
+                          threadId,
+                          turnId,
+                          id: "bg-cmd",
+                          command: "sleep 20",
+                          processId: "4242",
+                          status: "completed",
+                          exitCode: 0,
+                          aggregatedOutput: "done\n",
+                        }),
+                      ),
+                    ),
+                  );
+                }),
+          onRequest: (method, _params, _controller, fallback) =>
+            method === "thread/backgroundTerminals/list"
+              ? Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null })
+              : fallback(),
+        },
+      });
+      const startingRun = RunId.make("run-bg-origin-1");
+      yield* thread.turn("Start bg.", { runId: startingRun });
+      yield* thread.turn("Something else.", { runId: RunId.make("run-bg-origin-2") });
+      assert.isEmpty(continuationRequests);
+      yield* Deferred.succeed(releaseCmd, undefined);
+      const request = yield* Queue.take(continuationSignal);
+      assert.equal(request.notification?.originRunId, startingRun);
+      assert.isUndefined(request.notification?.sourceRunId);
+      assert.lengthOf(continuationRequests, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
