@@ -34,6 +34,8 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
+import * as Exit from "effect/Exit";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -1467,6 +1469,42 @@ describe("iii limits sources", () => {
         const source = current.find((candidate) => candidate.id === sourceId);
         return { error: source?.error, bars: source?.quotaAccounts?.length ?? 0 };
       });
+
+    it.effect("an expected 503 leaves no failed span; an unexpected status still does", () => {
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const failed = () =>
+        spans.flatMap((span) =>
+          span.status._tag === "Ended" && Exit.isFailure(span.status.exit) ? [span.name] : [],
+        );
+      const door = makeDoor();
+      door.respond = busy;
+      return run(
+        door,
+        keys(),
+        Effect.gen(function* () {
+          const { sources } = yield* start(door);
+          yield* TestClock.adjust("35 seconds");
+          yield* published(
+            sources,
+            (state) => state.error?.startsWith("Quota is unavailable") === true,
+          );
+          expect(failed()).toEqual([]);
+          expect(spans.filter((span) => span.name === "IiiLimitsSource.request")).toHaveLength(2);
+          door.respond = () => new Response(null, { status: 500 });
+          yield* TestClock.adjust("40 seconds");
+          yield* sources.refresh;
+          expect(failed()).toEqual(["IiiLimitsSource.request"]);
+        }),
+        coldSettings,
+      ).pipe(Effect.withTracer(tracer));
+    });
 
     it.effect("retries once after Retry-After and then shows the pool", () => {
       const door = makeDoor();

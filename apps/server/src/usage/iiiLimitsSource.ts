@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClientError from "effect/http/HttpClientError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -80,6 +81,27 @@ const readAnswer = Effect.fn("IiiLimitsSource.readAnswer")(function* (
     ),
   );
   return { _tag: "Answer" as const, answer: yield* decodeIiiLimitsJson(text) };
+});
+
+// The client marks every 4xx/5xx span failed, but a cold gateway answers 503 (or 429) by design.
+// The limits request gets its own span instead: neutral for those, failed for anything else.
+class IiiUnexpectedStatus extends Schema.TaggedError<IiiUnexpectedStatus>()("IiiUnexpectedStatus", {
+  status: Schema.Number,
+  retryAfter: Schema.optional(Schema.String),
+}) {}
+
+const classifyAnswer = Effect.fnUntraced(function* (
+  answer: Effect.Success<ReturnType<typeof readAnswer>>,
+) {
+  if (answer._tag !== "Status") return answer;
+  yield* Effect.annotateCurrentSpan("http.response.status_code", answer.status);
+  if (answer.status !== 429 && answer.status !== 503) {
+    return yield* new IiiUnexpectedStatus({
+      status: answer.status,
+      ...(answer.retryAfter === undefined ? {} : { retryAfter: answer.retryAfter }),
+    });
+  }
+  return answer;
 });
 
 const NOT_READY = "Quota is not ready yet. T3 Code checks again in a moment.";
@@ -176,14 +198,19 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
           : Redacted.value(client.key),
       ),
     );
-    const response = yield* http
-      .execute(request)
-      .pipe(
-        Effect.flatMap(readAnswer),
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-        Effect.timeout("10 seconds"),
-        Effect.result,
-      );
+    const response = yield* http.execute(request).pipe(
+      Effect.flatMap(readAnswer),
+      Effect.flatMap(classifyAnswer),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.timeout("10 seconds"),
+      Effect.withSpan("IiiLimitsSource.request"),
+      Effect.catchTags({
+        IiiUnexpectedStatus: ({ status, retryAfter }) =>
+          Effect.succeed({ _tag: "Status" as const, status, retryAfter }),
+      }),
+      Effect.result,
+    );
     if (response._tag === "Failure") return yield* fail("Could not read the iii limits source.");
     if (response.success._tag === "Status") {
       const { status, retryAfter } = response.success;
