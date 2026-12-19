@@ -104,8 +104,8 @@ const world = () => {
             }),
           ),
       ),
-    subagentRunId: (threadId, childThreadId) =>
-      Effect.sync(() => threads.get(threadId)?.startedBy.get(childThreadId)),
+    subagentRunId: (threadId, { childThreadId, taskIds }) =>
+      Effect.sync(() => threads.get(threadId)?.startedBy.get(taskIds[0] ?? childThreadId)),
     requestRunId: (threadId, requestId) =>
       Effect.sync(() => threads.get(threadId)?.startedBy.get(requestId)),
   };

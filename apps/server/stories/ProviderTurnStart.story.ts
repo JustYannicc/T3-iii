@@ -12,8 +12,9 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { StepFailed } from "../testkit/story/Report.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
+import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 describe("Spec: Provider turn startup", () => {
   const story = Story.make({
@@ -571,6 +572,83 @@ describe("Spec: Dispatch priority follows the run that started the work", () => 
       Story.emit(Provider.turnCompleted(thread)),
       Story.when(subagentWake),
       startsAt(thread, "normal"),
+    );
+  });
+
+  it.effect("a question from a schedule's follow-up stays normal after a person delegated", () => {
+    const parent = Thread.ref("followup-question-parent");
+    const child = Thread.ref("followup-question-child");
+    const requestId = "followup-question";
+    // The story harness has no DelegatedTaskQuestionReactor, so dispatch the wake it would.
+    const questionWake: CommandBuilder = {
+      _tag: "CommandBuilder",
+      label: "delegated task question wake",
+      threadId: parent,
+      peerId: child,
+      build: Effect.fn("questionWake")(function* (ctx, threadId, childThreadId) {
+        const { runs } = yield* projectionOf(ctx.orchestrator, childThreadId);
+        const taskId = runs.at(-1)?.delegatedTaskId;
+        if (taskId === undefined) {
+          return yield* new StepFailed({ message: `${childThreadId} has no follow-up task` });
+        }
+        return {
+          type: "message.dispatch" as const,
+          commandId: ctx.nextCommandId("question-wake"),
+          threadId,
+          // Orchestrator drops a question wake whose id names no pending request.
+          messageId: MessageId.make(`message:delegated-task-question:${threadId}:${requestId}`),
+          text: "Delegated task asked a question",
+          attachments: [],
+          notification: {
+            source: { kind: "delegated_task" as const, taskIds: [taskId], childThreadId },
+            outcome: "updated" as const,
+            summary: "Delegated task has a question",
+          },
+          dispatchMode: { type: "queue_after_active" as const },
+          createdBy: "agent" as const,
+          creationSource: "server" as const,
+        };
+      }),
+    };
+    return story(
+      Story.when(Thread.create(parent)),
+      Story.when(Thread.send(parent, "Delegate a review")),
+      startsAt(parent, "high"),
+      Story.when(Thread.delegate(parent, "Review the change", { as: child })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      startsAt(parent, "high"),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(scheduledRun(parent)),
+      startsAt(parent, "normal"),
+      Story.when(
+        Thread.send(child, "Review the new commit", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: parent,
+        }),
+      ),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      // A person's prompt runs last, so only the follow-up's record can make the wake normal.
+      Story.when(Thread.send(parent, "An unrelated question")),
+      startsAt(parent, "high"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.userInputRequest(child, { id: requestId })),
+      Story.when(questionWake),
+      startsAt(parent, "normal"),
+      Story.projection(parent, ({ messages, subagents }) => {
+        assert.lengthOf(subagents, 2);
+        const source = messages.find((message) => message.id.includes(requestId))?.notification
+          ?.source;
+        assert.equal(source?.kind, "delegated_task");
+        assert.deepEqual(source?.kind === "delegated_task" ? source.taskIds : [], [
+          subagents[1]!.id,
+        ]);
+      }),
     );
   });
 });
