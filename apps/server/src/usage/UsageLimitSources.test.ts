@@ -14,11 +14,13 @@ import {
   UsageLimitSourceId,
   applyUsageLimitSourceCheckStamps,
   usageLimitSourceCheckStamps,
+  type ProviderInstanceEnvironment,
   type ServerProvider,
   type ServerProviderUsageWindow,
   type ServerSettings as ServerSettingsValue,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -31,6 +33,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -40,7 +43,15 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import {
+  codexUsageRoute,
+  CodexUsageRouteEvidence,
+  refusedCodexUsageRoute,
+  type CodexUsageRouteResult,
+} from "../provider/codexUsageRoute.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as CodexTurnRoutes from "./CodexTurnRoutes.ts";
 import * as UsageLimitClientBindingLive from "./UsageLimitClientBindingLive.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
@@ -903,6 +914,7 @@ describe("iii limits sources", () => {
   const LIMITS = `${DOOR}/v1/iii/limits`;
   const instanceA = ProviderInstanceId.make("pool-a");
   const instanceB = ProviderInstanceId.make("pool-b");
+  const instanceC = ProviderInstanceId.make("pool-codex");
   const secret = (reference: string) => ({
     provider: SecretProviderId.make("vault"),
     reference,
@@ -940,7 +952,11 @@ describe("iii limits sources", () => {
   });
 
   interface Door {
-    readonly requests: Array<{ url: string; authorization: string | undefined }>;
+    readonly requests: Array<{
+      url: string;
+      authorization: string | undefined;
+      headers: ReadonlyArray<string>;
+    }>;
     respond: (key: string) => Response;
   }
 
@@ -959,6 +975,24 @@ describe("iii limits sources", () => {
       // Windows without ProgramFiles has no managed settings.
       Layer.provideMerge(
         Layer.mergeAll(
+          // Only the Codex instance runs here; its probe evidence is whatever the test set.
+          Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+            getInstance: (id) =>
+              Effect.succeed(
+                id === instanceC
+                  ? ({
+                      instanceId: instanceC,
+                      driverKind: ProviderDriverKind.make("codex"),
+                      usageLimitRoute: Effect.sync(() => codexEvidence),
+                    } as ProviderInstance)
+                  : undefined,
+              ),
+            listInstances: Effect.succeed([]),
+            listUnavailable: Effect.succeed([]),
+            streamChanges: Stream.empty,
+            subscribeChanges: Effect.never,
+          }),
+          Layer.succeed(HostProcess.Environment, hostEnvironment),
           Layer.succeed(HostProcess.Platform, "win32"),
           Layer.effect(
             HostProcess.HomeDirectory,
@@ -1009,7 +1043,11 @@ describe("iii limits sources", () => {
           HttpClient.make((request, url) =>
             Effect.sync(() => {
               const authorization = request.headers.authorization;
-              door.requests.push({ url: url.href, authorization });
+              door.requests.push({
+                url: url.href,
+                authorization,
+                headers: Object.keys(request.headers).toSorted(),
+              });
               return HttpClientResponse.fromWeb(
                 request,
                 door.respond(authorization?.replace(/^Bearer /, "") ?? ""),
@@ -1033,6 +1071,9 @@ describe("iii limits sources", () => {
 
   // The session's workspace, a disposable directory whose project settings the binding reads.
   let project = "";
+  // What the Codex instance's last probe proved, and the host environment its app-server inherits.
+  let codexEvidence: unknown = undefined;
+  const hostEnvironment: NodeJS.ProcessEnv = {};
   // Lets a test hold a read in the middle of proving its binding.
   let secretGate: Effect.Effect<void> = Effect.void;
   const recover = (
@@ -1060,6 +1101,7 @@ describe("iii limits sources", () => {
     Effect.gen(function* () {
       const fallback = yield* UsageLimitSources.UsageLimitResetFallback;
       yield* fallback.noteTurnStarted({
+        driver: ProviderDriverKind.make("claudeAgent"),
         instanceId,
         providerSessionId: options.session ?? `session:${instanceId}`,
         turnKey,
@@ -1083,6 +1125,8 @@ describe("iii limits sources", () => {
     Effect.gen(function* () {
       t0 = yield* Clock.currentTimeMillis;
       secretGate = Effect.void;
+      codexEvidence = undefined;
+      for (const name of Object.keys(hostEnvironment)) delete hostEnvironment[name];
       project = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
         prefix: "t3-iii-project-",
       });
@@ -1091,6 +1135,7 @@ describe("iii limits sources", () => {
         Effect.provide(
           UsageLimitSources.layerResetFallback.pipe(
             Layer.provideMerge(Layer.succeed(UsageLimitSources.UsageLimitSources, sources)),
+            Layer.provideMerge(CodexTurnRoutes.layer),
           ),
         ),
       );
@@ -1405,6 +1450,292 @@ describe("iii limits sources", () => {
         }),
       ),
     );
+  });
+
+  describe("Codex instances", () => {
+    const codex = ProviderDriverKind.make("codex");
+    const SESSION = "codex-session";
+    const keys = () =>
+      new Map([
+        ["a", "key-a"],
+        ["c", "key-c"],
+      ]);
+    const reset = () => DateTime.formatIso(DateTime.makeUnsafe(t0 + 45 * 60_000));
+    // Codex's `config/read` provider: the gateway's base path, the key's variable and the
+    // priority opt-in, which the limits request must not send.
+    const gatewayRoute = (provider: Record<string, unknown> = {}) =>
+      codexUsageRoute({
+        model_provider: "gw",
+        model_providers: {
+          gw: {
+            name: "gw",
+            base_url: `${DOOR}/v1/`,
+            env_key: "GW_KEY",
+            http_headers: { "X-Signalbox-Priority": "normal" },
+            ...provider,
+          },
+        },
+      });
+    const prove = (key: string | null = "key-c", route = gatewayRoute()) => {
+      codexEvidence = new CodexUsageRouteEvidence(
+        route,
+        key === null ? undefined : Redacted.make(key),
+      );
+    };
+    const settings = (
+      environment: ProviderInstanceEnvironment = [
+        { name: "GW_KEY", value: secret("c"), sensitive: true },
+      ],
+    ): Partial<ServerSettingsValue> => ({
+      providerInstances: {
+        [instanceA]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          environment: [
+            { name: "ANTHROPIC_BASE_URL", value: DOOR, sensitive: false },
+            { name: "ANTHROPIC_AUTH_TOKEN", value: secret("a"), sensitive: true },
+          ],
+        },
+        [instanceC]: { driver: codex, environment },
+      },
+      usageLimitSources: {
+        [UsageLimitSourceId.make("iii-a")]: {
+          kind: "http",
+          url: LIMITS,
+          managementKey: "",
+          enabled: true,
+          providerInstanceId: instanceA,
+        },
+        [UsageLimitSourceId.make("iii-c")]: {
+          kind: "http",
+          url: LIMITS,
+          managementKey: "",
+          enabled: true,
+          providerInstanceId: instanceC,
+        },
+      },
+    });
+    // One gateway serving both pools; a Codex model ran out.
+    const makeCodexDoor = (): Door => ({
+      requests: [],
+      respond: () => {
+        const base = doorAnswer(45);
+        return Response.json({
+          ...base,
+          recovery: [{ ...base.recovery[0], modelIds: ["gpt-5.5"] }],
+          display: {
+            windows: [
+              ...base.display.windows,
+              {
+                ...base.display.windows[0],
+                id: "primary",
+                provider: "codex",
+                effectiveUsedPercent: 100,
+              },
+            ],
+          },
+        });
+      },
+    });
+    // The adapter's report for a turn, then the ingestor seeing it start.
+    const codexTurn = (
+      turnId: string,
+      report: {
+        readonly turnId?: string;
+        readonly route?: CodexUsageRouteResult;
+        readonly loadIsCurrent?: () => boolean;
+      } | null = {},
+    ) =>
+      Effect.gen(function* () {
+        if (report !== null) {
+          yield* (yield* CodexTurnRoutes.CodexTurnRoutes).report({
+            instanceId: instanceC,
+            providerSessionId: SESSION,
+            providerTurnId: report.turnId ?? turnId,
+            route: report.route ?? gatewayRoute(),
+            loadIsCurrent: Effect.sync(report.loadIsCurrent ?? (() => true)),
+          });
+        }
+        yield* (yield* UsageLimitSources.UsageLimitResetFallback).noteTurnStarted({
+          driver: codex,
+          instanceId: instanceC,
+          providerSessionId: SESSION,
+          turnKey: UsageLimitSources.usageLimitTurnKey(SESSION, turnId),
+          cwd: Effect.undefined,
+        });
+      });
+    const recoverCodex = (turnId: string) =>
+      Effect.flatMap(UsageLimitSources.UsageLimitResetFallback, (fallback) =>
+        fallback.resetAt({
+          driver: codex,
+          instanceId: instanceC,
+          endpoint: DOOR,
+          model: "gpt-5.5",
+          cwd: undefined,
+          turnKey: UsageLimitSources.usageLimitTurnKey(SESSION, turnId),
+        }),
+      );
+
+    it.effect("reads with the instance's own key and shows each pool once beside Claude", () => {
+      const door = makeCodexDoor();
+      return run(
+        door,
+        keys(),
+        Effect.gen(function* () {
+          prove();
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          expect(door.requests.map((request) => request.url)).toEqual([LIMITS, LIMITS]);
+          expect(door.requests.map((request) => request.authorization).toSorted()).toEqual([
+            "Bearer key-a",
+            "Bearer key-c",
+          ]);
+          // The priority opt-in labels model requests only; tracing headers aside, none goes along.
+          for (const request of door.requests) {
+            expect(
+              request.headers.filter((name) => name !== "b3" && name !== "traceparent"),
+            ).toEqual(["accept", "authorization"]);
+          }
+          const snapshots = yield* sources.current;
+          expect(
+            snapshots.map((snapshot) => ({
+              id: snapshot.id,
+              error: snapshot.error,
+              pools: snapshot.quotaAccounts?.map(({ label, providerInstanceId }) => ({
+                label,
+                providerInstanceId,
+              })),
+            })),
+          ).toEqual([
+            {
+              id: "iii-a",
+              error: undefined,
+              pools: [{ label: "Claude pool", providerInstanceId: instanceA }],
+            },
+            {
+              id: "iii-c",
+              error: undefined,
+              pools: [{ label: "Codex pool", providerInstanceId: instanceC }],
+            },
+          ]);
+          expect(JSON.stringify(snapshots)).not.toContain("key-c");
+        }),
+        settings(),
+      );
+    });
+
+    it.effect.each([
+      {
+        name: "a key the instance only inherits from the host",
+        environment: [],
+        host: { GW_KEY: "key-c" },
+        error: "GW_KEY is not one of the instance's own variables.",
+      },
+      {
+        name: "a key the running instance was not built with",
+        proven: "key-old",
+        error: "The Codex instance has not picked up its current settings yet.",
+      },
+      {
+        name: "a probe that proved no key",
+        proven: null,
+        error: "The Codex instance has not picked up its current settings yet.",
+      },
+      {
+        name: "a probe that refused the route",
+        route: refusedCodexUsageRoute("The provider's auth can change the credential."),
+        error: "The provider's auth can change the credential.",
+      },
+      {
+        name: "no probe at all",
+        unprobed: true,
+        error: "The Codex instance has not proven where it sends requests.",
+      },
+    ] as const)("refuses $name", (testCase) => {
+      const door = makeCodexDoor();
+      return run(
+        door,
+        keys(),
+        Effect.gen(function* () {
+          Object.assign(hostEnvironment, "host" in testCase ? testCase.host : {});
+          if (!("unprobed" in testCase)) {
+            prove(
+              "proven" in testCase ? testCase.proven : "key-c",
+              "route" in testCase ? testCase.route : gatewayRoute(),
+            );
+          }
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          expect(door.requests.map((request) => request.authorization)).toEqual(["Bearer key-a"]);
+          expect((yield* sources.current).find((source) => source.id === "iii-c")?.error).toBe(
+            testCase.error,
+          );
+          yield* codexTurn("turn");
+          expect(yield* recoverCodex("turn")).toBeNull();
+        }),
+        settings("environment" in testCase ? testCase.environment : undefined),
+      );
+    });
+
+    it.effect("recovers only a turn whose own report holds on its current load", () => {
+      const door = makeCodexDoor();
+      return run(
+        door,
+        keys(),
+        Effect.gen(function* () {
+          prove();
+          yield* (yield* UsageLimitSources.UsageLimitSources).refresh;
+          yield* codexTurn("proven");
+          expect(yield* recoverCodex("proven")).toBe(reset());
+          // The evidence is spent with the failure it answered.
+          expect(yield* recoverCodex("proven")).toBeNull();
+
+          // A report for another turn, even the latest one, cannot vouch for this turn.
+          yield* codexTurn("unmatched", { turnId: "neighbour" });
+          expect(yield* recoverCodex("unmatched")).toBeNull();
+          yield* codexTurn("unreported", null);
+          expect(yield* recoverCodex("unreported")).toBeNull();
+          yield* codexTurn("refused", { route: refusedCodexUsageRoute("Changed since load.") });
+          yield* codexTurn("other-route", { route: gatewayRoute({ env_key: "OTHER_KEY" }) });
+          yield* codexTurn("stale-load", { loadIsCurrent: () => false });
+          let loaded = true;
+          yield* codexTurn("reloaded", { loadIsCurrent: () => loaded });
+          // A reload, unload or app-server exit between start and failure.
+          loaded = false;
+          for (const turn of ["refused", "other-route", "stale-load", "reloaded"]) {
+            expect(yield* recoverCodex(turn), turn).toBeNull();
+          }
+          // Never Claude's per-process proof: a Codex session serves many threads.
+          yield* codexTurn("next");
+          expect(yield* recoverCodex("next")).toBe(reset());
+        }),
+        settings(),
+      );
+    });
+
+    it.effect("a rotated key never recovers a turn that started under the old one", () => {
+      const door = makeCodexDoor();
+      const rotating = keys();
+      return run(
+        door,
+        rotating,
+        Effect.gen(function* () {
+          prove();
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          yield* sources.refresh;
+          yield* codexTurn("before-rebuild");
+          yield* codexTurn("before-rotation");
+          rotating.set("c", "key-c2");
+          // Settings changed but the instance still runs with the old key.
+          expect(yield* recoverCodex("before-rebuild")).toBeNull();
+          prove("key-c2");
+          expect(yield* recoverCodex("before-rotation")).toBeNull();
+          yield* codexTurn("after-rebuild");
+          expect(yield* recoverCodex("after-rebuild")).toBe(reset());
+          expect(door.requests.map((request) => request.authorization)).toContain("Bearer key-c2");
+        }),
+        settings(),
+      );
+    });
   });
 
   describe("a cold gateway", () => {

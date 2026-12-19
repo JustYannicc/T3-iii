@@ -25,6 +25,8 @@ import {
   retryAfterMs,
   type IiiReading,
 } from "./iiiLimits.ts";
+import { codexUsageRouteId } from "../provider/codexUsageRoute.ts";
+import { CodexTurnRoutes } from "./CodexTurnRoutes.ts";
 import * as ClientBinding from "./UsageLimitClientBinding.ts";
 
 /** The last good iii answer of a source, kept on the server: it is bound to a credential. */
@@ -294,6 +296,7 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
 });
 
 export interface IiiTurnStart {
+  readonly driver: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
   readonly providerSessionId: string;
   readonly turnKey: string;
@@ -335,6 +338,7 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
   }>;
 }) {
   const binding = yield* ClientBinding.UsageLimitClientBinding;
+  const codexRoutes = yield* CodexTurnRoutes;
   // The fingerprint each tracked turn started under; null when no binding could be proven.
   const turns = new Map<string, string | null>();
   // Claude reads its settings when its process spawns, so each process keeps the proof of its
@@ -360,12 +364,44 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
           Effect.orElseSucceed(() => undefined),
         );
 
+  // Codex pins its route when a native thread loads, and one provider session serves many
+  // threads, so the turn's own report stands in for Claude's per-process memory. The report must
+  // name this exact turn, its load must still be current, and its route must be the binding's,
+  // which with the same key gives the binding's fingerprint.
+  const codexTurnClient = Effect.fnUntraced(function* (
+    instanceId: ProviderInstanceId,
+    turnKey: string,
+  ) {
+    const report = yield* codexRoutes.get(turnKey);
+    if (
+      report === undefined ||
+      report.instanceId !== instanceId ||
+      report.route._tag !== "Route" ||
+      !(yield* report.loadIsCurrent)
+    ) {
+      return null;
+    }
+    const client = yield* boundClient(instanceId).pipe(
+      Effect.timeout("2 seconds"),
+      Effect.orElseSucceed(() => null),
+    );
+    return client?.driver === "codex" && client.routeId === codexUsageRouteId(report.route.route)
+      ? client
+      : null;
+  });
+
   const noteProcessLaunch = (instanceId: ProviderInstanceId, providerSessionId: string) =>
     Effect.sync(() => void sessions.delete(sessionKey(instanceId, providerSessionId)));
 
   // Runs for every running-turn update, so it stays untraced and returns early.
   const noteTurnStarted = Effect.fnUntraced(function* (start: IiiTurnStart) {
     if (turns.has(start.turnKey)) return;
+    if (start.driver === "codex") {
+      if (!(yield* sources.iiiReadings(start.instanceId)).bound) return;
+      const client = yield* codexTurnClient(start.instanceId, start.turnKey);
+      setCapped(turns, start.turnKey, client?.fingerprint ?? null, MAX_TRACKED_TURNS);
+      return;
+    }
     const key = sessionKey(start.instanceId, start.providerSessionId);
     if (!(yield* sources.iiiReadings(start.instanceId)).bound) {
       // A process first seen unbound was never proven, so binding the instance later cannot vouch for it.
@@ -399,38 +435,45 @@ export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources:
       return fingerprint;
     });
 
-  const resetAt = Effect.fn("IiiRecovery.resetAt")(function* (
-    input: IiiRecoveryInput,
-    startedWith: string | null | undefined,
-  ) {
-    // Without the session's workspace its project settings are unknown, so nothing is proven.
-    if (startedWith === undefined || startedWith === null || input.cwd === undefined) return null;
-    // Recovery runs inline while a failed turn is ingested, so a slow secret read gives up.
-    const client = yield* boundClient(input.instanceId, input.cwd).pipe(
-      Effect.timeout("2 seconds"),
-      Effect.orElseSucceed(() => null),
-    );
-    if (
-      client === null ||
-      client.fingerprint !== startedWith ||
-      URL.parse(client.limitsUrl)?.origin !== input.endpoint
-    ) {
-      return null;
-    }
-    // The pool usually ran out after the last read, so the kept answer still shows room.
-    yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
-    const readings = (yield* sources.iiiReadings(input.instanceId)).readings.filter(
-      (reading) => reading.fingerprint === client.fingerprint,
-    );
-    if (readings.length !== 1) return null;
-    return iiiRecoveryResetAt(
-      readings[0]!,
-      input.model,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
-  });
+  const resetAt = Effect.fn("IiiRecovery.resetAt")(
+    function* (input: IiiRecoveryInput, startedWith: string | null | undefined) {
+      if (startedWith === undefined || startedWith === null) return null;
+      const client =
+        input.driver === "codex"
+          ? yield* codexTurnClient(input.instanceId, input.turnKey)
+          : // Without the session's workspace its project settings are unknown, so nothing is proven.
+            input.cwd === undefined
+            ? null
+            : // Recovery runs inline while a failed turn is ingested, so a slow secret read gives up.
+              yield* boundClient(input.instanceId, input.cwd).pipe(
+                Effect.timeout("2 seconds"),
+                Effect.orElseSucceed(() => null),
+              );
+      if (
+        client === null ||
+        client.driver !== input.driver ||
+        client.fingerprint !== startedWith ||
+        URL.parse(client.limitsUrl)?.origin !== input.endpoint
+      ) {
+        return null;
+      }
+      // The pool usually ran out after the last read, so the kept answer still shows room.
+      yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
+      const readings = (yield* sources.iiiReadings(input.instanceId)).readings.filter(
+        (reading) => reading.fingerprint === client.fingerprint,
+      );
+      if (readings.length !== 1) return null;
+      return iiiRecoveryResetAt(
+        readings[0]!,
+        input.model,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+    },
+    (effect, input) => Effect.ensuring(effect, codexRoutes.forget(input.turnKey)),
+  );
 
-  const forgetTurn = (turnKey: string) => Effect.asVoid(takeTurn(turnKey));
+  const forgetTurn = (turnKey: string) =>
+    Effect.asVoid(takeTurn(turnKey)).pipe(Effect.andThen(codexRoutes.forget(turnKey)));
 
   return { noteTurnStarted, noteProcessLaunch, takeTurn, forgetTurn, resetAt };
 });

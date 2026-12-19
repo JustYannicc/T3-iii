@@ -62,6 +62,7 @@ import {
   type CodexResetCreditsSummary,
 } from "./codexUsageLimits.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { codexUsageRoute, type CodexUsageRouteResult } from "./codexUsageRoute.ts";
 import packageJson from "../../package.json" with { type: "json" };
 const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
 
@@ -171,6 +172,8 @@ export interface CodexAppServerProviderSnapshot {
   readonly cyberAccessProgramsUnavailable?: boolean | undefined;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
+  /** From the machine-level config; undefined when the probe stopped before reading it. */
+  readonly usageRoute?: CodexUsageRouteResult;
 }
 
 const CODEX_RUNTIME_MODE_SANDBOX_MODES = {
@@ -870,6 +873,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
       (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
     skills: skillsResponse ? parseCodexSkillsListResponse(skillsResponse, input.cwd) : [],
     supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
+    usageRoute: codexUsageRoute(config),
   } satisfies CodexAppServerProviderSnapshot;
 });
 
@@ -1399,4 +1403,4 @@ export const shouldRefreshCodexProviderOnInterval = (snapshot: ServerProvider): 
   snapshot.auth.status !== "unauthenticated" &&
   (snapshot.status !== "ready" || snapshot.usageLimits?.unavailable?.reason === "probeFailed");
 
-export { makePendingCodexProvider };
+export { makePendingCodexProvider, probeCodexAppServerProvider };

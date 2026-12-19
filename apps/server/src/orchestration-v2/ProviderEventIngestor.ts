@@ -713,6 +713,7 @@ export const layer: Layer.Layer<
               if (yield* repeatsEndedRootTurn(input, input.event)) return [];
               if (!isEndedProviderTurn(input.event.providerTurn.status)) {
                 yield* usageLimitResets.noteTurnStarted({
+                  driver: input.event.driver,
                   instanceId: input.providerInstanceId,
                   providerSessionId: input.providerSessionId,
                   turnKey: usageLimitTurnKey(input.providerSessionId, input.event.providerTurn.id),

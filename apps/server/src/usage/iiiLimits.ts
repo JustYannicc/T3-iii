@@ -52,6 +52,17 @@ export function iiiLimitsUrlFor(baseUrl: string): string | undefined {
   return base === undefined ? undefined : `${base}${III_LIMITS_PATH}`;
 }
 
+/**
+ * The limits URL for an OpenAI-style base URL whose path ends in `/v1`, such as Codex's
+ * `base_url`: that path followed by `/iii/limits`. Undefined for any other path.
+ */
+export function iiiLimitsUrlForV1Base(baseUrl: string): string | undefined {
+  const base = trustedUrl(baseUrl);
+  return base !== undefined && /\/v1$/.test(new URL(base).pathname)
+    ? `${base}/iii/limits`
+    : undefined;
+}
+
 /** A configured limits URL in the form `iiiLimitsUrlFor` produces, for exact comparison. */
 export function normalizeIiiLimitsUrl(value: string): string | undefined {
   const url = trustedUrl(value);
@@ -143,8 +154,10 @@ function knownKind(window: IiiDisplayWindow): keyof typeof KIND_LABELS | undefin
 }
 
 /**
- * Pool windows as display-only quota accounts. Only known ids show; an estimate says so, a
- * withheld figure stays hidden rather than reading as 0, and a duplicated scope shows nothing.
+ * The bound driver's pool windows as a display-only quota account. Only known ids show; an
+ * estimate says so, a withheld figure stays hidden rather than reading as 0, and a duplicated
+ * scope shows nothing. Another driver's pool is left to a source bound to that driver, so two
+ * sources on one gateway never show a pool twice.
  */
 export function iiiQuotaAccounts(
   answer: IiiLimitsAnswer,
@@ -185,17 +198,12 @@ export function iiiQuotaAccounts(
   }
   const accounts: Array<typeof HttpQuotaAccount.Type> = [];
   for (const [provider, { label, driver }] of Object.entries(PROVIDERS)) {
+    if (driver !== bound.driver) continue;
     const windows = [...rows.values()].flatMap((entry) =>
       entry?.provider === provider ? [entry.row] : [],
     );
     if (windows.length === 0) continue;
-    accounts.push({
-      id: `iii-${provider}`,
-      label,
-      // Another driver's pool must never stand in for this instance's own quota.
-      ...(driver === bound.driver ? { providerInstanceId: bound.instanceId } : {}),
-      windows,
-    });
+    accounts.push({ id: `iii-${provider}`, label, providerInstanceId: bound.instanceId, windows });
   }
   return accounts;
 }
