@@ -11,7 +11,6 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -47,7 +46,11 @@ import {
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
-import { CodexUsageRouteEvidence, refusedCodexUsageRoute } from "../codexUsageRoute.ts";
+import {
+  CodexUsageRouteEvidence,
+  codexUsageRouteEvidence,
+  refusedCodexUsageRoute,
+} from "../codexUsageRoute.ts";
 import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
@@ -341,21 +344,12 @@ export const CodexDriver: ProviderDriver<
           Effect.onExit((exit) =>
             Effect.sync(() => {
               if (probe !== probes) return;
-              const route =
-                (exit._tag === "Success" && "usageRoute" in exit.value
+              usageRoute = codexUsageRouteEvidence(
+                exit._tag === "Success" && "usageRoute" in exit.value
                   ? exit.value.usageRoute
-                  : undefined) ?? refusedCodexUsageRoute("Codex could not report its config.");
-              // Codex reads env_key from its own environment; only the instance's value counts.
-              const envKey = route._tag === "Route" ? route.route.envKey : undefined;
-              const key =
-                envKey === undefined
-                  ? undefined
-                  : environment.find((variable) => variable.name === envKey)?.value;
-              usageRoute = new CodexUsageRouteEvidence(
-                route,
-                envKey !== undefined && key?.trim() && processEnv[envKey] === key
-                  ? Redacted.make(key)
                   : undefined,
+                environment,
+                processEnv,
               );
             }),
           ),

@@ -1,5 +1,5 @@
 import * as Option from "effect/Option";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { iiiLimitsUrlForV1Base } from "../usage/iiiLimits.ts";
@@ -176,4 +176,27 @@ export class CodexUsageRouteEvidence {
     this.route = route;
     this.key = key;
   }
+}
+
+/**
+ * Evidence from one probe's route. Codex reads `env_key` from its own environment, so only the
+ * instance's own variable counts, and only when the merged environment actually carries it.
+ */
+export function codexUsageRouteEvidence(
+  route: CodexUsageRouteResult | undefined,
+  environment: ReadonlyArray<{ readonly name: string; readonly value: string }>,
+  processEnv: NodeJS.ProcessEnv,
+): CodexUsageRouteEvidence {
+  const result = route ?? refusedCodexUsageRoute("Codex could not report its config.");
+  const envKey = result._tag === "Route" ? result.route.envKey : undefined;
+  const key =
+    envKey === undefined
+      ? undefined
+      : environment.find((variable) => variable.name === envKey)?.value;
+  return new CodexUsageRouteEvidence(
+    result,
+    envKey !== undefined && key?.trim() && processEnv[envKey] === key
+      ? Redacted.make(key)
+      : undefined,
+  );
 }

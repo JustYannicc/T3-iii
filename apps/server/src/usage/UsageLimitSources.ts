@@ -552,31 +552,31 @@ export const layerResetFallback = Layer.effect(
       noteTurnStarted: iii.noteTurnStarted,
       noteProcessLaunch: iii.noteProcessLaunch,
       forgetTurn: iii.forgetTurn,
-      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* ({
-        driver,
-        endpoint,
-        model,
-        ...input
-      }) {
-        const startedWith = yield* iii.takeTurn(input.turnKey);
-        // A bound instance never falls back to a hub's management reading.
-        if ((yield* iiiReadings(input.instanceId)).bound) {
-          return yield* iii.resetAt({ driver, endpoint, model, ...input }, startedWith);
-        }
-        // Only the hub at the instance's endpoint serves its turns.
-        const atEndpoint = Effect.map(sources.current, (current) =>
-          current.filter((source) => source.origin === endpoint),
-        );
-        if ((yield* atEndpoint).length === 0) return null;
-        // The pool usually ran out after the last poll, so the cached accounts still show room.
-        yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
-        return hubPoolResetAt(
-          yield* atEndpoint,
-          driver,
-          model,
-          DateTime.toEpochMillis(yield* DateTime.now),
-        );
-      }),
+      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(
+        function* ({ driver, endpoint, model, ...input }) {
+          const startedWith = yield* iii.takeTurn(input.turnKey);
+          // A bound instance never falls back to a hub's management reading.
+          if ((yield* iiiReadings(input.instanceId)).bound) {
+            return yield* iii.resetAt({ driver, endpoint, model, ...input }, startedWith);
+          }
+          // Only the hub at the instance's endpoint serves its turns.
+          const atEndpoint = Effect.map(sources.current, (current) =>
+            current.filter((source) => source.origin === endpoint),
+          );
+          if ((yield* atEndpoint).length === 0) return null;
+          // The pool usually ran out after the last poll, so the cached accounts still show room.
+          yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
+          return hubPoolResetAt(
+            yield* atEndpoint,
+            driver,
+            model,
+            DateTime.toEpochMillis(yield* DateTime.now),
+          );
+        },
+        (effect, input) =>
+          // Every path drops what the turn left behind, including a Codex turn's route report.
+          Effect.ensuring(effect, iii.forgetTurn(input.turnKey)),
+      ),
     };
   }),
 );

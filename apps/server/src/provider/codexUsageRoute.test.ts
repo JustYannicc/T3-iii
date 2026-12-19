@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import * as Redacted from "effect/Redacted";
+
 import {
   codexLoadedUsageRoute,
   codexUsageRoute,
+  codexUsageRouteEvidence,
   confirmedCodexUsageRoute,
   type CodexUsageRouteResult,
 } from "./codexUsageRoute.ts";
@@ -153,5 +156,24 @@ describe("confirmedCodexUsageRoute", () => {
     expect(reason(confirmedCodexUsageRoute(codexUsageRoute(undefined), earlier, "unknown"))).toBe(
       "unknown",
     );
+  });
+});
+
+describe("codexUsageRouteEvidence", () => {
+  const route = codexUsageRoute({ model_provider: "gw", model_providers: { gw: provider() } });
+  const own = [{ name: "GW_KEY", value: "own-key" }];
+
+  it("keeps the instance's own key only when Codex reads that value", () => {
+    const kept = codexUsageRouteEvidence(route, own, { GW_KEY: "own-key" });
+    expect(kept.key && Redacted.value(kept.key)).toBe("own-key");
+    // Inherited from the host, or overridden in the merged environment: not the instance's.
+    expect(codexUsageRouteEvidence(route, [], { GW_KEY: "host-key" }).key).toBeUndefined();
+    expect(codexUsageRouteEvidence(route, own, { GW_KEY: "other" }).key).toBeUndefined();
+  });
+
+  it("a probe that reported no route proves nothing", () => {
+    const evidence = codexUsageRouteEvidence(undefined, own, { GW_KEY: "own-key" });
+    expect(evidence.route._tag).toBe("Refused");
+    expect(evidence.key).toBeUndefined();
   });
 });
