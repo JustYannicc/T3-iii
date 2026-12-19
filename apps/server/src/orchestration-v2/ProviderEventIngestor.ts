@@ -890,10 +890,10 @@ export const layer: Layer.Layer<
                           : yield* projections.getThreadRecords(input.threadId, ["runs"], {
                               runIds: [input.runId],
                             });
-                      const { providerSessions } = yield* projections.getThreadRecords(
-                        input.threadId,
-                        ["providerSessions"],
-                      );
+                      // Where the session runs; without it an iii-bound instance gives up recovery.
+                      const { providerSessions } = yield* projections
+                        .getThreadRecords(input.threadId, ["providerSessions"])
+                        .pipe(Effect.orElseSucceed(() => ({ providerSessions: [] })));
                       return {
                         model: (
                           runs[0]?.modelSelection ??

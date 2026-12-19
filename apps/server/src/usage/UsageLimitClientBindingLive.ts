@@ -82,7 +82,7 @@ export const layer = Layer.effect(
       const limitsUrl = iiiLimitsUrlFor(baseUrl);
       if (limitsUrl === undefined) {
         return refused(
-          "The instance endpoint must be HTTPS without credentials, query or fragment.",
+          "The instance endpoint must be HTTPS (or HTTP on loopback) without credentials, query or fragment.",
         );
       }
       const fingerprint = yield* digest.digestHex(

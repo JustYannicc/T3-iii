@@ -1166,7 +1166,7 @@ describe("iii limits sources", () => {
           yield* startTurn(instanceA, "old-turn");
           keys.set("a", "key-a2");
           expect(yield* recover(instanceA, "old-turn")).toBeNull();
-          // The door refuses the new key, so only the reading taken with the old one is kept.
+          // The door refuses the new key; the refusal drops the old reading, so nothing recovers.
           door.respond = (key) =>
             key === "key-a2" ? new Response(null, { status: 401 }) : Response.json(doorAnswer(45));
           yield* sources.refresh;
@@ -1372,6 +1372,27 @@ describe("iii limits sources", () => {
           door.respond = () => Response.json(doorAnswer(45));
           yield* sources.refresh;
           expect(reads()).toBe(3);
+          expect(yield* sourceState(sources)).toEqual({ error: undefined, bars: 1 });
+        }),
+        coldSettings,
+      );
+    });
+
+    it.effect("a rotated key reads at once instead of waiting out the old key's 503", () => {
+      const door = makeDoor();
+      door.respond = busy;
+      const rotating = keys();
+      return run(
+        door,
+        rotating,
+        Effect.gen(function* () {
+          const { sources, reads } = yield* start(door);
+          expect(reads()).toBe(1);
+          rotating.set("a", "key-a2");
+          door.respond = () => Response.json(doorAnswer(45));
+          yield* sources.refresh;
+          expect(reads()).toBe(2);
+          expect(door.requests.at(-1)?.authorization).toBe("Bearer key-a2");
           expect(yield* sourceState(sources)).toEqual({ error: undefined, bars: 1 });
         }),
         coldSettings,
