@@ -182,6 +182,7 @@ const wakeResult = F.result({ result: WAKE_ASSISTANT_TEXT, origin: { kind: "task
 interface ClaudeHarnessOptions {
   readonly settings?: ClaudeSettings;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly dispatchHeaderTemplate?: string;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly routeModelCatalog?: ClaudeAdapter.ClaudeAdapterOptions["routeModelCatalog"];
   readonly onSessionInit?: ClaudeAdapter.ClaudeAdapterOptions["onSessionInit"];
@@ -259,6 +260,9 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     idAllocator,
     queryRunner: fake.runner,
     resolveSettings: options.resolveSettings ?? NOOP_RESOLVE_SETTINGS,
+    ...(options.dispatchHeaderTemplate === undefined
+      ? {}
+      : { dispatchHeaderTemplate: options.dispatchHeaderTemplate }),
     ...(options.modelCatalog === undefined ? {} : { modelCatalog: options.modelCatalog }),
     ...(options.routeModelCatalog === undefined
       ? {}
@@ -10994,4 +10998,83 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
     );
   });
+});
+
+describe("dispatch priority", () => {
+  const TEMPLATE = "X-Other: keep\nX-Signalbox-Priority: normal";
+  const envWrites = (h: ClaudeHarness) =>
+    h.claude.flagSettingsWrites().flatMap((s) => (s.env === undefined ? [] : [s.env]));
+
+  it.effect("relabels each new turn on the reused query, never a steer", () =>
+    Effect.gen(function* () {
+      const offersAtWrite: Array<number> = [];
+      const h = yield* makeClaudeHarness({
+        environment: yield* savedClaudeHome(),
+        dispatchHeaderTemplate: TEMPLATE,
+        query: {
+          onApplyFlagSettings: (settings, controller) =>
+            Effect.sync(() => {
+              if (settings.env !== undefined) offersAtWrite.push(controller.offers().length);
+            }),
+        },
+      });
+      const turn = (text: string, dispatchPriority: ProviderAdapter.DispatchPriority) =>
+        Effect.gen(function* () {
+          const input = { ...(yield* h.buildTurnInput(text)), dispatchPriority };
+          yield* h.runtime.startTurn(input);
+          return input;
+        });
+
+      yield* turn("One", "normal");
+      assert.deepEqual(envWrites(h), []);
+      yield* h.finishTurn();
+
+      const high = yield* turn("Two", "high");
+      assert.deepEqual(envWrites(h), [
+        { ANTHROPIC_CUSTOM_HEADERS: "X-Other: keep\nX-Signalbox-Priority: high" },
+      ]);
+      assert.deepEqual(offersAtWrite, [1]);
+      assert.lengthOf(h.claude.offers(), 2);
+      yield* h.steerTurn(high, "Also this.");
+      assert.lengthOf(h.claude.offers(), 3);
+      assert.lengthOf(envWrites(h), 1);
+      yield* h.finishTurn();
+
+      yield* turn("Three", "normal");
+      assert.deepEqual(envWrites(h).at(-1), { ANTHROPIC_CUSTOM_HEADERS: TEMPLATE });
+      assert.lengthOf(envWrites(h), 2);
+      assert.deepEqual(offersAtWrite, [1, 3]);
+      assert.equal(h.claude.processCount(), 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("never writes the header without an opted-in template", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ environment: yield* savedClaudeHome() });
+      const input = { ...(yield* h.buildTurnInput("One")), dispatchPriority: "high" as const };
+      yield* h.runtime.startTurn(input);
+      yield* h.finishTurn();
+      assert.deepEqual(envWrites(h), []);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { key: "ANTHROPIC_CUSTOM_HEADERS", value: "X-Mine: 1", writes: 0 },
+    { key: "ANTHROPIC_BASE_URL", value: "https://proxy.example.test", writes: 0 },
+    { key: "UNRELATED_SETTING", value: "1", writes: 1 },
+  ])("settings env $key leaves $writes header writes", ({ key, value, writes }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const environment = yield* savedClaudeHome();
+      yield* fileSystem.writeFileString(
+        NodePath.join(environment.CLAUDE_CONFIG_DIR, "settings.json"),
+        JSON.stringify({ env: { [key]: value } }),
+      );
+      const h = yield* makeClaudeHarness({ environment, dispatchHeaderTemplate: TEMPLATE });
+      const input = { ...(yield* h.buildTurnInput("One")), dispatchPriority: "high" as const };
+      yield* h.runtime.startTurn(input);
+      yield* h.finishTurn();
+      assert.lengthOf(envWrites(h), writes);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });

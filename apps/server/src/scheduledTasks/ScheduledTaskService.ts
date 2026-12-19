@@ -93,6 +93,11 @@ import {
   dedupeError,
 } from "./webhookDedupe.ts";
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
+import {
+  directRunFireKey as fireKeyFor,
+  scheduledTaskMessageId,
+  type DirectRunTrigger,
+} from "./scheduledTaskFireKey.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -102,8 +107,11 @@ export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
 /** The task a create carrying this idempotency key writes, and rewrites when the key is replayed. */
 export const scheduledTaskIdForCommand = (commandId: CommandId) =>
   ScheduledTaskId.make(`scheduled-task:${commandId}`);
-const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime, trigger: string) =>
-  `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
+const directRunFireKey = (
+  taskId: ScheduledTaskId,
+  startedAt: DateTime.DateTime,
+  trigger: DirectRunTrigger,
+) => fireKeyFor(taskId, DateTime.toEpochMillis(startedAt), trigger);
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
@@ -324,6 +332,7 @@ export class ScheduledTaskService extends Context.Service<
     /** The dispatched thread, or null if dispatch failed; leaves the task's binding unchanged. */
     readonly runNow: (
       input: ScheduledTaskRunNowInput,
+      options?: { readonly requestedBy?: "agent" },
     ) => Effect.Effect<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
       ScheduledTaskError
@@ -1353,6 +1362,7 @@ export const layer = Layer.effect(
         readonly dispatched: Ref.Ref<boolean>;
       },
       slot?: DateTime.DateTime,
+      requestedByAgent = false,
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1523,10 +1533,14 @@ export const layer = Layer.effect(
 
         const fireKey =
           webhook === undefined
-            ? directRunFireKey(active.id, startedAt, trigger)
+            ? directRunFireKey(
+                active.id,
+                startedAt,
+                trigger === "manual" && requestedByAgent ? "agent" : trigger,
+              )
             : `${active.id}:webhook:${webhook.deliveryId}`;
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
-        const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
+        const messageId = MessageId.make(scheduledTaskMessageId(fireKey));
         const prompt = webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
 
@@ -1913,7 +1927,7 @@ export const layer = Layer.effect(
                 (yield* sql<{ readonly command_id: string }>`
                   SELECT command_id FROM orchestration_command_receipts
                   WHERE status = 'accepted' AND command_id IN ${sql.in(
-                    ["scheduled", "manual"].map(
+                    (["scheduled", "manual", "agent"] as const).map(
                       (trigger) =>
                         `scheduled-task:${directRunFireKey(task.id, startedAt.value, trigger)}`,
                     ),
@@ -2351,14 +2365,20 @@ export const layer = Layer.effect(
 
     const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(
       "ScheduledTaskService.runNow",
-    )(function* (input: ScheduledTaskRunNowInput) {
+    )(function* (input: ScheduledTaskRunNowInput, options?: { readonly requestedBy?: "agent" }) {
       const task = yield* loadTask(input.id);
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,
         });
       }
-      return yield* runTask(task, "manual").pipe(
+      return yield* runTask(
+        task,
+        "manual",
+        undefined,
+        undefined,
+        options?.requestedBy === "agent",
+      ).pipe(
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause

@@ -755,6 +755,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
+  readonly dispatchPriority?: ProviderAdapter.DispatchPriority;
 }
 
 type RunBaselineInput = Pick<
@@ -2657,6 +2658,9 @@ export const layer: Layer.Layer<
           message: input.message,
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
+          ...(input.dispatchPriority === undefined
+            ? {}
+            : { dispatchPriority: input.dispatchPriority }),
           ...(appContext.length === 0 ? {} : { appContext }),
           ...(input.readLatestProviderTurnOrdinal === undefined
             ? {}

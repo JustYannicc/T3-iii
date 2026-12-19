@@ -78,6 +78,20 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 - **Usage limits**: Limit stops display the exhausted window, reset time, and (on workspace plans) whether credits or spend limits need adjustment.
 - **Feedback to OpenAI**: Send `/feedback <description>` in an existing Codex thread to upload conversation and Codex logs to OpenAI.
 
+## Request priority for a gateway
+
+A gateway that schedules requests by priority can read `X-Signalbox-Priority`. To opt in, send it with the value `normal` from the custom model provider your Codex config selects:
+
+```toml
+model_provider = "gateway"
+
+[model_providers.gateway]
+base_url = "https://gateway.example/v1"
+http_headers = { "X-Signalbox-Priority" = "normal" }
+```
+
+T3 Code then sends `high` for turns you start yourself (including **Run now** and **Continue**) and `normal` for schedules, webhooks, workflows and pull request watches. Delegated tasks and retries use the priority of the turn that started them. Codex fixes a thread's headers when it loads the thread, so T3 Code reloads it between turns when the priority changes, never while a turn or background command is still running. A turn that starts during background work keeps the thread's previous priority. Any other value, such as `low`, and headers set through `env_http_headers` are sent unchanged.
+
 ## OpenAI Chrome extension
 
 Using your signed-in Chrome profile via [OpenAI's Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) requires a browser connection for the Codex thread. For remote environments, forward the remote page's port or use a reachable URL—T3 Code's built-in preview browser uses its own separate session.

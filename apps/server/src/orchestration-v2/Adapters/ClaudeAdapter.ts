@@ -219,6 +219,10 @@ import {
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import {
+  claudeCustomHeadersWithPriority,
+  claudeDispatchHeaderTemplate,
+} from "../../provider/dispatchPriorityHeader.ts";
+import {
   compileClaudeModelSelection,
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
@@ -5967,6 +5971,8 @@ interface ClaudeLiveQueryContext {
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
+  // The `ANTHROPIC_CUSTOM_HEADERS` T3 last set in the flag layer; unset is the launch value, null unknown.
+  dispatchHeaders?: string | null;
   readonly queryPolicyKey: string;
   readonly queryPolicyKeyWithoutWorkspace: string;
   selection: CompiledClaudeModelSelection;
@@ -6474,6 +6480,8 @@ export interface ClaudeAdapterOptions {
   readonly settings: ClaudeSettings;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
+  /** The instance's opted-in `ANTHROPIC_CUSTOM_HEADERS`; see `claudeDispatchHeaderTemplate`. */
+  readonly dispatchHeaderTemplate?: string;
   readonly attachmentsDir: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
@@ -15285,6 +15293,46 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           selection: CompiledClaudeModelSelection,
         ) => selectionApplyLock.withPermits(1)(applySelectionLiveUnlocked(live, selection));
 
+        // Claude Code reads the header on every request, so the next turn's requests carry it.
+        const applyDispatchPriority = Effect.fnUntraced(function* (
+          live: ClaudeLiveQueryContext,
+          priority: ProviderAdapter.DispatchPriority | undefined,
+        ) {
+          const template = adapterOptions.dispatchHeaderTemplate;
+          if (template === undefined) return;
+          const settingsEnv = yield* readClaudeSettingsEnv(
+            adapterOptions.settings,
+            live.settingsCwd ?? undefined,
+            adapterOptions.environment,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          // Settings that set the endpoint or headers themselves outrank the instance's values.
+          const competing = [settingsEnv, live.launchArgSettings?.env].some(
+            (env) =>
+              env?.ANTHROPIC_BASE_URL !== undefined || env?.ANTHROPIC_CUSTOM_HEADERS !== undefined,
+          );
+          const wanted =
+            competing || priority === undefined
+              ? undefined
+              : claudeCustomHeadersWithPriority(template, priority);
+          // Null in the flag layer deletes the variable, so the launch value is written back.
+          const target = wanted ?? template;
+          if (target !== (live.dispatchHeaders === undefined ? template : live.dispatchHeaders)) {
+            const applied = yield* live.query
+              .applyFlagSettings({ env: { ANTHROPIC_CUSTOM_HEADERS: target } })
+              .pipe(Effect.isSuccess);
+            live.dispatchHeaders = applied ? target : null;
+            if (!applied) {
+              yield* Effect.logWarning("Claude dispatch priority not applied.");
+              return;
+            }
+          }
+          if (wanted !== undefined)
+            yield* Effect.annotateCurrentSpan("dispatch.priority", priority);
+        });
+
         // Runs while a wake may be in flight; a failed or unanswered apply must not cost it.
         // The cleared identity makes the next turn retry.
         const applySelectionBeforeWake = (
@@ -16086,6 +16134,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 promptUuid !== null && !needsSkillsBeforeMessage ? loadTurnSkills : Effect.void,
               ],
               { concurrency: "unbounded" },
+            );
+            yield* selectionApplyLock.withPermits(1)(
+              applyDispatchPriority(querySession, turnInput.dispatchPriority),
             );
             yield* applySessionTitle(
               querySession.query,
@@ -18181,6 +18232,10 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       hostEnvironment,
     );
     const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
+    const dispatchHeaderTemplate = claudeDispatchHeaderTemplate({
+      instanceVariableNames: new Set(environment.map((variable) => variable.name)),
+      environment: claudeEnvironment,
+    });
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(
@@ -18191,6 +18246,7 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       instanceId,
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
+      ...(dispatchHeaderTemplate === undefined ? {} : { dispatchHeaderTemplate }),
       attachmentsDir: serverConfig.attachmentsDir,
       fileSystem,
       path,

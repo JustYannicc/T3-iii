@@ -634,8 +634,16 @@ export interface ProviderAdapterOpenSessionInput {
   readonly initialProviderItemIdentityVersion?: 2;
 }
 
+/**
+ * How urgently a turn's model requests should be served, from what started the turn. Adapters
+ * send it only to an endpoint the user explicitly opted in; see `dispatchPriorityHeader`.
+ */
+export type DispatchPriority = "high" | "normal" | "low";
+
 export interface ProviderAdapterEnsureThreadInput {
   readonly threadId: ThreadId;
+  /** The priority of the turn this thread is started for, so its first request carries it. */
+  readonly dispatchPriority?: DispatchPriority;
   readonly title?: string;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
@@ -646,6 +654,7 @@ export interface ProviderAdapterEnsureThreadInput {
 
 export interface ProviderAdapterTurnInput {
   readonly agentFeedback?: AgentFeedbackMode;
+  readonly dispatchPriority?: DispatchPriority;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
   readonly runId: RunId;

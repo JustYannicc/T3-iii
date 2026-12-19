@@ -7567,3 +7567,180 @@ describe("CodexAdapter file-change approval paths", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
+
+describe("CodexAdapter dispatch priority", () => {
+  const PRIORITY_KEY = "model_providers.gw.http_headers.X-Signalbox-Priority";
+  const gatewayConfig = (headerValue: string) => ({
+    model_provider: "gw",
+    model_providers: {
+      gw: {
+        name: "gw",
+        base_url: "https://127.0.0.1:1/v1",
+        http_headers: { "X-Signalbox-Priority": headerValue },
+      },
+    },
+  });
+  const configOf = (params: unknown): Record<string, unknown> =>
+    Predicate.hasProperty(params, "config") && Predicate.isObject(params.config)
+      ? (params.config as Record<string, unknown>)
+      : {};
+  const LOAD_METHODS = new Set([
+    "thread/start",
+    "thread/unsubscribe",
+    "thread/resume",
+    "turn/start",
+  ]);
+
+  // Starts one native thread at the first priority, then runs a turn per priority on it.
+  const runPriorities = Effect.fn("CodexAdapter.test.runPriorities")(function* (
+    scenario: string,
+    config: unknown,
+    priorities: ReadonlyArray<ProviderAdapter.DispatchPriority>,
+    client: FakeCodexClientOptions = {},
+  ) {
+    const { harness, controller, hasPendingBackgroundWork } = yield* openCodexHarness({
+      scenario,
+      ensureThread: false,
+      client: {
+        ...client,
+        onRequest: (method, params, controller, defaultHandle) =>
+          method === "config/read"
+            ? Effect.succeed({ config, origins: {} })
+            : (client.onRequest?.(method, params, controller, defaultHandle) ?? defaultHandle()),
+      },
+    });
+    const threadId = harness.defaultThreadId;
+    const providerThread = yield* harness.session.ensureThread({
+      threadId,
+      modelSelection: CODEX_TEST_MODEL_SELECTION,
+      runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      ...(priorities[0] === undefined ? {} : { dispatchPriority: priorities[0] }),
+    });
+    const appThread = AdapterHarness.appThread({
+      threadId,
+      modelSelection: CODEX_TEST_MODEL_SELECTION,
+      now: yield* DateTime.now,
+      runtimeMode: CODEX_TEST_RUNTIME_POLICY.runtimeMode,
+      worktreePath: CODEX_TEST_RUNTIME_POLICY.cwd,
+      activeProviderThreadId: providerThread.id,
+    });
+    const steps: Array<ReadonlyArray<string>> = [];
+    let seen = 0;
+    const takeStep = () => {
+      const requests = controller.requests();
+      steps.push(
+        requests
+          .slice(seen)
+          .filter((request) => LOAD_METHODS.has(request.method))
+          .map((request) =>
+            request.method === "thread/start" || request.method === "thread/resume"
+              ? `${request.method} ${String(configOf(request.params)[PRIORITY_KEY] ?? "-")}`
+              : request.method,
+          ),
+      );
+      seen = requests.length;
+    };
+    takeStep();
+    for (const [index, dispatchPriority] of priorities.entries()) {
+      const ordinal = index + 1;
+      yield* harness.session.startTurn({
+        appThread,
+        threadId,
+        runId: RunId.make(`run-${scenario}-${ordinal}`),
+        runOrdinal: ordinal,
+        providerTurnOrdinal: ordinal,
+        attemptId: RunAttemptId.make(`attempt-${scenario}-${ordinal}`),
+        rootNodeId: NodeId.make(`node-${scenario}-${ordinal}`),
+        providerThread,
+        message: AdapterHarness.turnMessage(`Turn ${ordinal}`, {
+          messageId: MessageId.make(`message-${scenario}-${ordinal}`),
+        }),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        nativeThreadHasTurns: index > 0,
+        dispatchPriority,
+      });
+      yield* harness.awaitEventOf("turn.terminal", (event) => event.runOrdinal === ordinal);
+      takeStep();
+    }
+    const sentProviderKeys = controller
+      .requests()
+      .flatMap((request) =>
+        Object.keys(configOf(request.params)).filter((key) => key.startsWith("model_providers.")),
+      );
+    return { steps, sentProviderKeys, hasPendingBackgroundWork };
+  });
+
+  it.effect("relabels an opted-in provider between quiet turns by reloading the thread", () =>
+    Effect.gen(function* () {
+      const { steps } = yield* runPriorities(
+        "dispatch-priority-opted-in",
+        gatewayConfig("normal"),
+        ["normal", "high", "high", "normal", "normal"],
+      );
+      assert.deepEqual(steps, [
+        ["thread/start normal"],
+        ["turn/start"],
+        ["thread/unsubscribe", "thread/resume high", "turn/start"],
+        ["turn/start"],
+        ["thread/unsubscribe", "thread/resume normal", "turn/start"],
+        ["turn/start"],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    [
+      "no header",
+      { model_provider: "gw", model_providers: { gw: { base_url: "https://127.0.0.1:1/v1" } } },
+    ],
+    ["a header the user set to low", gatewayConfig("low")],
+  ] as const)("leaves a provider with %s as configured", ([label, config]) =>
+    Effect.gen(function* () {
+      const { steps, sentProviderKeys } = yield* runPriorities(
+        `dispatch-priority-${label.replaceAll(" ", "-")}`,
+        config,
+        ["normal", "high", "normal"],
+      );
+      assert.deepEqual(sentProviderKeys, []);
+      assert.deepEqual(steps, [["thread/start -"], ["turn/start"], ["turn/start"], ["turn/start"]]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps the loaded label while a previous turn's background command runs", () =>
+    Effect.gen(function* () {
+      let turns = 0;
+      const { steps, hasPendingBackgroundWork } = yield* runPriorities(
+        "dispatch-priority-background-work",
+        gatewayConfig("normal"),
+        ["normal", "high"],
+        {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            ++turns > 1
+              ? controller.emitTextTurn({ threadId, turnId, text: "Done." })
+              : controller
+                  .emitCommand({
+                    threadId,
+                    turnId,
+                    id: "bg-cmd",
+                    command: "sleep 20",
+                    processId: "4242",
+                    status: "inProgress",
+                  })
+                  .pipe(
+                    Effect.andThen(
+                      controller.completeTurn({ threadId, turnId, status: "completed" }),
+                    ),
+                  ),
+          onRequest: (method, _params, _controller, defaultHandle) =>
+            method === "thread/backgroundTerminals/list"
+              ? Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null })
+              : defaultHandle(),
+        },
+      );
+      // The command is never completed, so it was still retained when the "high" turn arrived.
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      assert.deepEqual(steps, [["thread/start normal"], ["turn/start"], ["turn/start"]]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+});

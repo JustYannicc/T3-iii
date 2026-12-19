@@ -73,3 +73,13 @@ Create a separate Claude instance with its own config directory (e.g. `~/.claude
 The same variables work for any Anthropic Messages-compatible gateway. Use `ANTHROPIC_API_KEY` instead if it expects the `x-api-key` header, and set `NODE_EXTRA_CA_CERTS` to a PEM file if it uses a private certificate authority.
 
 Add unlisted OpenRouter models via **Add custom model** in the instance settings. See the [OpenRouter Claude Code guide](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration) or [Claude Code Router](https://github.com/musistudio/claude-code-router) for local router setup.
+
+### Request priority for a gateway
+
+A gateway that schedules requests by priority can read `X-Signalbox-Priority`. To opt in, set it on the same instance as your custom `ANTHROPIC_BASE_URL`, with the value `normal`:
+
+| Variable                   | Value                          |
+| -------------------------- | ------------------------------ |
+| `ANTHROPIC_CUSTOM_HEADERS` | `X-Signalbox-Priority: normal` |
+
+T3 Code then sends `high` for turns you start yourself (including **Run now** and **Continue**) and `normal` for schedules, webhooks, workflows and pull request watches. Delegated tasks and retries use the priority of the turn that started them. Any other value you set, such as `low`, is sent unchanged. T3 Code leaves the header alone when your Claude settings files set `ANTHROPIC_BASE_URL` or `ANTHROPIC_CUSTOM_HEADERS` themselves.
