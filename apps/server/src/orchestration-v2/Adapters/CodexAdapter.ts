@@ -1523,6 +1523,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
   autoReviewDenials?: Map<string, string>;
   recoveredProviderRetries?: number;
+  /** The latest non-async reply to show text or complete; earlier unfinished ones are dropped. */
   latestAgentMessageId?: string;
   latestProviderFailure?: {
     readonly needsQuotaCheck?: boolean;
@@ -5896,6 +5897,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
             if (context !== undefined) {
               yield* completeProviderRetry(context, yield* DateTime.now);
+              if (!context.asyncMessageIds.has(payload.itemId)) {
+                context.latestAgentMessageId = payload.itemId;
+              }
             }
             yield* agentMessageDeltas.append({
               turnId: payload.turnId,
@@ -6575,7 +6579,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (payload.item.phase != null)
                 context.messagePhases.set(payload.item.id, payload.item.phase);
               if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
-              else context.latestAgentMessageId = payload.item.id;
               if (payload.item.phase == null || payload.item.phase === "final_answer") {
                 yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
                   const updated = new Map(current);
@@ -7013,6 +7016,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (payload.item.phase != null)
               context.messagePhases.set(payload.item.id, payload.item.phase);
             if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
+            else context.latestAgentMessageId = payload.item.id;
             const finalAnswer = payload.item.phase == null || payload.item.phase === "final_answer";
             if (finalAnswer) {
               yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
@@ -8194,15 +8198,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   return updated;
                 });
               }
-              // Still-buffered replies never completed; Codex abandons one per silent stream retry.
-              // Ended turns keep only the latest, which is what the user last saw.
+              // Replies still buffered at turn end never completed; one a later reply superseded
+              // (as after a silent stream retry) is dropped, while the latest and async ones stay.
               const latestReply = input.context.latestAgentMessageId;
               const discardAbandonedReply = (id: string) =>
                 !input.reportedAgentItemIds?.has(id) &&
-                (input.status === "completed" ||
-                  (latestReply !== undefined &&
-                    id !== latestReply &&
-                    !input.context.asyncMessageIds.has(id)));
+                latestReply !== undefined &&
+                id !== latestReply &&
+                !input.context.asyncMessageIds.has(id);
               yield* agentMessageDeltas.flushTurn(input.nativeTurnId, discardAbandonedReply);
               yield* reasoningDeltas.flushTurn(input.nativeTurnId);
               yield* planDeltas.flushTurn(input.nativeTurnId);
