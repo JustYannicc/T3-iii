@@ -1,17 +1,18 @@
-import type {
-  MessageId,
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2Run,
-  RunId,
-  ThreadId,
+import {
+  RuntimeRequestId,
+  type MessageId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type { DispatchPriority } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { isManualRunMessage } from "../scheduledTasks/scheduledTaskFireKey.ts";
-import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
+import type { ProjectionStoreV2Error, ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 type Run = Pick<
   OrchestrationV2Run,
@@ -53,7 +54,53 @@ export interface DispatchPriorityRecords {
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
   ) => Effect.Effect<ReadonlyMap<MessageId, Message>, ProjectionStoreV2Error>;
+  /** The run a thread's subagent record for this child belongs to. */
+  readonly subagentRunId: (
+    threadId: ThreadId,
+    childThreadId: ThreadId,
+  ) => Effect.Effect<RunId | null | undefined, ProjectionStoreV2Error>;
+  /** The run whose turn raised this question. */
+  readonly requestRunId: (
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+  ) => Effect.Effect<RunId | null | undefined, ProjectionStoreV2Error>;
 }
+
+export const dispatchPriorityRecords = (
+  store: ProjectionStoreV2Shape,
+): DispatchPriorityRecords => ({
+  getThreadRecords: (threadId, fields) => store.getThreadRecords(threadId, fields),
+  getRun: store.getRun,
+  getMessagesById: store.getMessagesById,
+  subagentRunId: (threadId, childThreadId) =>
+    store
+      .getThreadRecords(threadId, ["subagents"], { subagentChildThreadIds: [childThreadId] })
+      .pipe(
+        Effect.map(
+          ({ subagents }) =>
+            subagents.find((subagent) => subagent.childThreadId === childThreadId)?.runId,
+        ),
+      ),
+  requestRunId: (threadId, requestId) =>
+    store
+      .getRuntimeRequest(threadId, requestId)
+      .pipe(
+        Effect.flatMap((request) =>
+          request === undefined
+            ? Effect.undefined
+            : store
+                .getThreadRecords(threadId, ["nodes"], { nodeIds: [request.nodeId] })
+                .pipe(
+                  Effect.map(
+                    ({ nodes }) => nodes.find((node) => node.id === request.nodeId)?.runId,
+                  ),
+                ),
+        ),
+      ),
+});
+
+// Orchestrator's id for the message an answer to a message-mode question sends.
+const ASYNC_ANSWER_PREFIX = "async-answer:";
 
 /** Where a turn's priority comes from: its own start, or the work that started it. */
 type DispatchOrigin =
@@ -61,6 +108,12 @@ type DispatchOrigin =
   | { readonly inheritRun: { readonly threadId: ThreadId; readonly runId: RunId } }
   /** The run the thread was on when this one was asked for. */
   | { readonly inheritThread: { readonly threadId: ThreadId; readonly asOf: DateTime.Utc } }
+  /** The run a persisted record names, else as `inheritPrevious`. */
+  | {
+      readonly inheritRecorded:
+        | { readonly kind: "subagent"; readonly childThreadId: ThreadId }
+        | { readonly kind: "request"; readonly requestId: RuntimeRequestId };
+    }
   /** The thread's run before this one, else the parent thread's. */
   | { readonly inheritPrevious: true };
 
@@ -81,9 +134,14 @@ const dispatchOrigin = (run: Run, message: Message | undefined): DispatchOrigin 
       priority: isManualRunMessage(message.id, message.scheduledTaskId) ? "high" : "normal",
     };
   }
-  // The server sends a question's answer as the user, whoever answered it, even an agent.
+  // A server-sent user message names no responder, so it is never taken for a person.
   if (message.createdBy === "user" && message.creationSource !== "server") {
     return { priority: "high" };
+  }
+  // Whoever answered, an answer continues the turn that asked.
+  if (message.id.startsWith(ASYNC_ANSWER_PREFIX)) {
+    const requestId = RuntimeRequestId.make(message.id.slice(ASYNC_ANSWER_PREFIX.length));
+    return { inheritRecorded: { kind: "request", requestId } };
   }
   // Only workflow steps send as the system.
   if (message.createdBy === "system") return { priority: "normal" };
@@ -92,6 +150,11 @@ const dispatchOrigin = (run: Run, message: Message | undefined): DispatchOrigin 
   const sourceRunId = message.delegatedCompletion?.parentRunId ?? message.notification?.sourceRunId;
   if (sourceRunId !== undefined && sourceRunId !== run.id) {
     return { inheritRun: { threadId: run.threadId, runId: sourceRunId } };
+  }
+  // A subagent's wake continues the run that started that subagent.
+  const source = message.notification?.source;
+  if (source !== undefined && "childThreadId" in source && source.childThreadId !== undefined) {
+    return { inheritRecorded: { kind: "subagent", childThreadId: source.childThreadId } };
   }
   if (message.senderThreadId !== undefined) {
     return { inheritThread: { threadId: message.senderThreadId, asOf: message.createdAt } };
@@ -138,6 +201,14 @@ export const resolveDispatchPriority = Effect.fn("DispatchPriority.resolve")(
       thread = records.thread;
       runs = records.runs;
     });
+    const previousRun = Effect.fnUntraced(function* (current: Run) {
+      if (thread.id !== current.threadId) yield* loadThread(current.threadId);
+      const previous = latestRun(runs, (candidate) => candidate.ordinal < current.ordinal);
+      const parentThreadId = thread.lineage.parentThreadId;
+      if (previous !== undefined || parentThreadId === null) return previous;
+      yield* loadThread(parentThreadId);
+      return latestRun(runs, requestedBy(current.requestedAt));
+    });
     const loadMessage = (target: Run) =>
       store
         .getMessagesById(target.threadId, [target.userMessageId])
@@ -151,6 +222,16 @@ export const resolveDispatchPriority = Effect.fn("DispatchPriority.resolve")(
       if ("priority" in origin) return origin.priority;
       if ("inheritRun" in origin) {
         next = yield* store.getRun(origin.inheritRun.threadId, origin.inheritRun.runId);
+      } else if ("inheritRecorded" in origin) {
+        const recorded = origin.inheritRecorded;
+        const runId =
+          recorded.kind === "subagent"
+            ? yield* store.subagentRunId(run.threadId, recorded.childThreadId)
+            : yield* store.requestRunId(run.threadId, recorded.requestId);
+        next =
+          runId == null || runId === run.id
+            ? yield* previousRun(run)
+            : yield* store.getRun(run.threadId, runId);
       } else if ("inheritThread" in origin) {
         const current = run;
         yield* loadThread(origin.inheritThread.threadId);
@@ -162,15 +243,7 @@ export const resolveDispatchPriority = Effect.fn("DispatchPriority.resolve")(
             (candidate.threadId !== current.threadId || candidate.ordinal < current.ordinal),
         );
       } else {
-        const ordinal = run.ordinal;
-        if (thread.id !== run.threadId) yield* loadThread(run.threadId);
-        next = latestRun(runs, (candidate) => candidate.ordinal < ordinal);
-        const parentThreadId = thread.lineage.parentThreadId;
-        if (next === undefined && parentThreadId !== null) {
-          const asOf = run.requestedAt;
-          yield* loadThread(parentThreadId);
-          next = latestRun(runs, requestedBy(asOf));
-        }
+        next = yield* previousRun(run);
       }
       if (next === undefined) break;
       run = next;

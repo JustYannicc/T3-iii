@@ -1,11 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import {
+  MessageId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
 
 describe("Spec: Provider turn startup", () => {
   const story = Story.make({
@@ -450,6 +458,119 @@ describe("Regressions: Provider turn startup", () => {
         thread,
         /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
       ),
+    );
+  });
+});
+
+describe("Spec: Dispatch priority follows the run that started the work", () => {
+  const story = Story.make({ name: "dispatch-priority" });
+  const startsAt = (thread: ThreadId, dispatchPriority: ProviderAdapter.DispatchPriority) => [
+    Story.call(Provider.startTurn, { threadId: thread, dispatchPriority }),
+    Story.succeed(Provider.startTurn),
+    Story.emit(Provider.turnRunning(thread)),
+  ];
+  const scheduledRun = (thread: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "scheduled run",
+    threadId: thread,
+    build: (ctx, threadId) =>
+      Effect.succeed({
+        type: "message.dispatch",
+        commandId: ctx.nextCommandId("scheduled"),
+        threadId,
+        messageId: MessageId.make("scheduled-task-message:task-1:1000:scheduled"),
+        text: "Scheduled check",
+        attachments: [],
+        scheduledTaskId: ScheduledTaskId.make("task-1"),
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      }),
+  });
+
+  it.effect(
+    "an agent's answer to a schedule's question stays normal after a person's prompt",
+    () => {
+      const thread = Thread.ref("answer-after-prompt");
+      const requestId = RuntimeRequestId.make("question-1");
+      const agentAnswer: CommandBuilder = {
+        _tag: "CommandBuilder",
+        label: "agent answers",
+        threadId: thread,
+        build: (ctx, threadId) =>
+          Effect.succeed({
+            type: "runtime-request.respond",
+            commandId: ctx.nextCommandId("respond"),
+            threadId,
+            requestId,
+            answers: { choice: "yes" },
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+      };
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(scheduledRun(thread)),
+        startsAt(thread, "normal"),
+        Story.emit(Provider.userInputRequest(thread, { id: requestId, responseMode: "message" })),
+        Story.emit(
+          Provider.turnItem(thread, {
+            id: "item:question-1",
+            type: "user_input_request",
+            status: "waiting",
+            requestId,
+            responseMode: "message",
+            questions: [{ id: "choice", header: "Choice", question: "Continue?", options: [] }],
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "An unrelated question")),
+        startsAt(thread, "high"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(agentAnswer),
+        startsAt(thread, "normal"),
+      );
+    },
+  );
+
+  it.effect("a schedule's subagent waking after a person's prompt stays normal", () => {
+    const thread = Thread.ref("wake-after-prompt");
+    const child = Thread.ref("wake-after-prompt-child");
+    // How ProviderContinuationService records an adapter's subagent wake.
+    const subagentWake: CommandBuilder = {
+      _tag: "CommandBuilder",
+      label: "subagent wake",
+      threadId: thread,
+      build: (ctx, threadId) =>
+        Effect.succeed({
+          type: "message.dispatch",
+          commandId: ctx.nextCommandId("wake"),
+          threadId,
+          messageId: ctx.nextMessageId("wake"),
+          text: "Subagent finished",
+          attachments: [],
+          notification: {
+            source: { kind: "subagent", childThreadId: child },
+            outcome: "completed",
+            summary: "Subagent finished",
+          },
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+    };
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(scheduledRun(thread)),
+      startsAt(thread, "normal"),
+      Story.emit(Provider.nativeChild(thread, { child, status: "running" })),
+      Story.emit(Provider.nativeChild(thread, { child, status: "completed", result: "done" })),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "An unrelated question")),
+      startsAt(thread, "high"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(subagentWake),
+      startsAt(thread, "normal"),
     );
   });
 });

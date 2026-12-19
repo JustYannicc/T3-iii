@@ -29,6 +29,8 @@ interface Fixture {
   readonly thread: Thread;
   readonly runs: Array<Run>;
   readonly messages: Map<MessageId, Message>;
+  // Child thread or question id → the run that started it.
+  readonly startedBy: Map<string, RunId>;
 }
 
 const world = () => {
@@ -46,6 +48,7 @@ const world = () => {
       },
       runs: [],
       messages: new Map(),
+      startedBy: new Map(),
     };
     threads.set(threadId, fixture);
     return fixture;
@@ -101,6 +104,10 @@ const world = () => {
             }),
           ),
       ),
+    subagentRunId: (threadId, childThreadId) =>
+      Effect.sync(() => threads.get(threadId)?.startedBy.get(childThreadId)),
+    requestRunId: (threadId, requestId) =>
+      Effect.sync(() => threads.get(threadId)?.startedBy.get(requestId)),
   };
   const priorityOf = (fixture: Fixture, run: Run) =>
     resolveDispatchPriority(records, {
@@ -212,6 +219,61 @@ describe("resolveDispatchPriority", () => {
       assert.strictEqual(yield* priorityOf(handoff, moved), "high");
       const compaction = addRun(handoff, 3, { createdBy: "agent" });
       assert.strictEqual(yield* priorityOf(handoff, compaction), "high");
+    }),
+  );
+
+  it.effect("follows a wake or answer to the run that started its work, not the latest run", () =>
+    Effect.gen(function* () {
+      const { thread, addRun, priorityOf } = world();
+      const answer = (requestId: string, stamp: Partial<Message> = {}) => ({
+        createdBy: "user" as const,
+        creationSource: "server" as const,
+        id: MessageId.make(`async-answer:${requestId}`),
+        ...stamp,
+      });
+      const subagentWake = (childThreadId: string) => ({
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+        notification: {
+          source: { kind: "subagent" as const, childThreadId: ThreadId.make(childThreadId) },
+          outcome: "completed" as const,
+          summary: "Subagent finished",
+        },
+      });
+
+      // A schedule asks; the answer carries a person's stamp once the server records responders.
+      const automated = thread("automated");
+      automated.startedBy.set("question-1", addRun(automated, 1, scheduledMessage("scheduled")).id);
+      assert.strictEqual(
+        yield* priorityOf(
+          automated,
+          addRun(automated, 2, answer("question-1", { creationSource: "web" })),
+        ),
+        "high",
+      );
+      // An agent's answer, stamped as the agent, still continues the schedule that asked.
+      assert.strictEqual(
+        yield* priorityOf(
+          automated,
+          addRun(automated, 3, answer("question-1", { createdBy: "agent", creationSource: "mcp" })),
+        ),
+        "normal",
+      );
+
+      // A person's subagent wakes up after a schedule ran.
+      const human = thread("human");
+      const prompted = addRun(human, 1, { createdBy: "user", creationSource: "web" });
+      human.startedBy.set("child-of-person", prompted.id);
+      addRun(human, 2, scheduledMessage("scheduled"));
+      assert.strictEqual(
+        yield* priorityOf(human, addRun(human, 3, subagentWake("child-of-person"))),
+        "high",
+      );
+      // No record names the run, so it falls back to the previous run.
+      assert.strictEqual(
+        yield* priorityOf(human, addRun(human, 4, subagentWake("unknown-child"))),
+        "high",
+      );
     }),
   );
 

@@ -253,6 +253,7 @@ export const make = (input: {
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
+            dispatchPriority: turn.dispatchPriority ?? null,
             raw: turn,
           });
           rememberTurn(turn, startedAt);

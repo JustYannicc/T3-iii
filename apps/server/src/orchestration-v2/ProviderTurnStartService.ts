@@ -78,7 +78,7 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
-import { resolveDispatchPriority } from "./DispatchPriority.ts";
+import { dispatchPriorityRecords, resolveDispatchPriority } from "./DispatchPriority.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -1492,12 +1492,15 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
-      const dispatchPriority = yield* resolveDispatchPriority(projectionStore, {
-        thread: projection.thread,
-        runs: projection.runs,
-        run,
-        message,
-      });
+      const dispatchPriority = yield* resolveDispatchPriority(
+        dispatchPriorityRecords(projectionStore),
+        {
+          thread: projection.thread,
+          runs: projection.runs,
+          run,
+          message,
+        },
+      );
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
