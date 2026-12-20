@@ -340,7 +340,8 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
     );
     const kept = yield* Ref.get(readingsRef);
     return {
-      bound: ids.length > 0,
+      // A marked instance never takes a hub's reset, even with its own source turned off.
+      bound: ids.length > 0 || settings?.providerInstances?.[instanceId]?.usageLimits === "iii",
       readings: ids.flatMap((id) => {
         const reading = kept.get(id);
         return reading?.instanceId === instanceId ? [reading] : [];

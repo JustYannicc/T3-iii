@@ -1901,15 +1901,20 @@ describe("iii limits sources", () => {
       { name: "a disabled", enabled: false },
     ])("$name configured source bound to the instance replaces its derived one", ({ enabled }) => {
       const door = makeBothDoor();
+      // Another hub on the same origin has the model spent; the marked instance must not use it.
+      const otherHub = { ...hub([{ windows: [spent("five_hour", 2)] }]), origin: DOOR };
       return run(
         door,
         new Map([["a", "key-a"]]),
         Effect.gen(function* () {
           const sources = yield* UsageLimitSources.UsageLimitSources;
           yield* sources.refresh;
-          expect((yield* sources.current).map(({ id }) => id)).toEqual(enabled ? ["mine"] : []);
+          expect((yield* sources.current).flatMap(({ id }) => (id === "hub" ? [] : [id]))).toEqual(
+            enabled ? ["mine"] : [],
+          );
           expect(door.requests).toHaveLength(enabled ? 1 : 0);
-          expect((yield* sources.iiiReadings!(instanceA)).bound).toBe(enabled);
+          expect((yield* sources.iiiReadings!(instanceA)).bound).toBe(true);
+          expect(yield* recover(instanceA, "unproven-turn")).toBeNull();
         }),
         only(
           { [instanceA]: claudeA },
@@ -1923,6 +1928,7 @@ describe("iii limits sources", () => {
             },
           },
         ),
+        [otherHub],
       );
     });
 
@@ -1942,9 +1948,11 @@ describe("iii limits sources", () => {
           yield* sources.refresh;
           expect(yield* sources.current).toEqual([]);
           expect(door.requests).toEqual([]);
-          for (const instance of [instanceA, instanceB, instanceC]) {
+          for (const instance of [instanceA, instanceC]) {
             expect((yield* sources.iiiReadings!(instance)).bound).toBe(false);
           }
+          // Turned off, it reads nothing, yet its marker still keeps hubs from speaking for it.
+          expect((yield* sources.iiiReadings!(instanceB)).bound).toBe(true);
         }),
         only({
           [instanceA]: {
