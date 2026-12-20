@@ -2,7 +2,7 @@
 // name from the current search's results: editing the query, starting another search or a failed
 // search drops both the results and the pick, and a reply to an older search is ignored.
 
-export const MAX_KEPT_SECRET_RESULTS = 20;
+const MAX_KEPT_SECRET_RESULTS = 20;
 
 export interface KeptSecretSearch {
   readonly query: string;
