@@ -1,5 +1,6 @@
 import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -68,6 +69,8 @@ export function createCheckHttpOriginCommand<R, E>(
   });
 }
 
+const EMPTY_HELD_ENTRIES: ReadonlyMap<EnvironmentIdType, ConnectionCatalogEntry> = new Map();
+
 export function createEnvironmentCatalogAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
 ) {
@@ -92,6 +95,31 @@ export function createEnvironmentCatalogAtoms<R, E>(
   const catalogValueAtom = Atom.make((get) =>
     AsyncResult.getOrElse(get(catalogAtom), () => EMPTY_ENVIRONMENT_CATALOG_STATE),
   ).pipe(Atom.withLabel("environment-catalog-value"));
+
+  const heldEntriesAtom = runtime.atom(
+    Stream.unwrap(
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.map((registry) => SubscriptionRef.changes(registry.heldEntries)),
+      ),
+    ),
+    { initialValue: EMPTY_HELD_ENTRIES },
+  );
+  /** Saved hosts a single-host client holds off until the user picks or re-pairs one. */
+  const heldEntriesValueAtom = Atom.make((get) =>
+    AsyncResult.getOrElse(get(heldEntriesAtom), () => EMPTY_HELD_ENTRIES),
+  ).pipe(Atom.withLabel("environment-catalog-held-entries"));
+
+  const hostBindingAtom = runtime.atom(
+    Stream.unwrap(
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.map((registry) => SubscriptionRef.changes(registry.hostBinding)),
+      ),
+    ),
+    { initialValue: Option.none<EnvironmentIdType>() },
+  );
+  const hostBindingValueAtom = Atom.make((get) =>
+    AsyncResult.getOrElse(get(hostBindingAtom), () => Option.none<EnvironmentIdType>()),
+  ).pipe(Atom.withLabel("environment-catalog-host-binding"));
 
   const pullRequestRoutingPermissionsAtom = runtime.atom(
     Stream.unwrap(
@@ -171,6 +199,15 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.remove(environmentId)),
       ),
   });
+  const useHost = createRuntimeCommand(runtime, {
+    label: "environment-catalog:use-host",
+    scheduler: commandScheduler,
+    concurrency: serial,
+    execute: (environmentId: EnvironmentIdType) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.useHost(environmentId)),
+      ),
+  });
   const removeRelayEnvironments = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove-relay-environments",
     scheduler: commandScheduler,
@@ -233,6 +270,9 @@ export function createEnvironmentCatalogAtoms<R, E>(
   return {
     catalogAtom,
     catalogValueAtom,
+    heldEntriesValueAtom,
+    hostBindingValueAtom,
+    useHost,
     pullRequestRoutingPermissionsValueAtom,
     setPullRequestRoutingPermission,
     networkStatusAtom,

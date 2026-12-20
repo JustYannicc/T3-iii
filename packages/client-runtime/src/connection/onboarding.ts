@@ -66,6 +66,8 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  /** Under a single-host policy, the user chose to replace the host this device controls. */
+  readonly replaceHost?: boolean;
 }
 
 export interface SshConnectionInput {
@@ -177,11 +179,15 @@ const preparePairingRegistration = Effect.fn(
       wsBaseUrl: target.wsBaseUrl,
     }),
   };
-  // The registry checks again under its lease; this early check keeps a refused code unspent.
+  // The registry checks again under its lease; these early checks keep a refused code unspent.
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   if (input.expectedEnvironmentId === undefined) {
-    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) });
   }
+  yield* registry.assertCanBind(
+    descriptor.environmentId,
+    input.replaceHost === true ? { replaceHost: true } : undefined,
+  );
   const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
   // An outdated server is still saved so it can be updated from this client.
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
@@ -241,7 +247,12 @@ const registerPairingConnection = Effect.fn(
   const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
-  if (!(yield* registry.register(registration, { knownAddressOnly }))) {
+  if (
+    !(yield* registry.register(registration, {
+      knownAddressOnly,
+      ...(input.replaceHost === true ? { replaceHost: true } : {}),
+    }))
+  ) {
     return registration.target.environmentId;
   }
   yield* registry.setCompatibility(registration.target.environmentId, null);
