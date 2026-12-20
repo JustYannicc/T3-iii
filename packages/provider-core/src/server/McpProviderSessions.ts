@@ -17,6 +17,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { McpProviderSessionConfig } from "./mcpSession.ts";
 import { randomUuidV4 } from "./randomUuid.ts";
 import {
+  boundStaleReports,
   demoteStartupReports,
   sessionStandsBehind,
   startupScope,
@@ -330,33 +331,20 @@ const make = Effect.gen(function* () {
       function* (threadId, instanceId, name, status) {
         if (status === null && (yield* SubscriptionRef.get(startup)).entries.length === 0) return;
         const session = (yield* Ref.get(store)).sessions.get(threadId);
-        if (session?.subagent) return;
+        // Every provider is prepared before it starts, so a report without a session comes from a
+        // closed thread and carries no scope; placing it anywhere could touch the wrong row.
+        if (session === undefined || session.subagent) return;
         const { definedBy, projectId } = startupScope(session, name);
         yield* SubscriptionRef.updateSome(startup, (current) => {
           const sameServer = ({ failure }: StartupEntry) =>
             failure.instanceId === instanceId && failure.name === name;
-          // Without a session the scope can't be read; a thread's earlier report still has it.
-          const earlier =
-            session === undefined
-              ? current.entries.findIndex(
-                  (entry) =>
-                    sameServer(entry) &&
-                    entry.reports.some((report) => report.threadId === threadId),
-                )
-              : -1;
-          const index =
-            earlier >= 0
-              ? earlier
-              : current.entries.findIndex(
-                  (entry) =>
-                    sameServer(entry) &&
-                    entry.failure.definedBy === definedBy &&
-                    entry.failure.projectId === projectId,
-                );
-          const key: StartupKey =
-            earlier >= 0
-              ? current.entries[earlier]!.failure
-              : { instanceId, name, definedBy, projectId };
+          const index = current.entries.findIndex(
+            (entry) =>
+              sameServer(entry) &&
+              entry.failure.definedBy === definedBy &&
+              entry.failure.projectId === projectId,
+          );
+          const key: StartupKey = { instanceId, name, definedBy, projectId };
           const entry = index < 0 ? undefined : current.entries[index]!;
           if (status === null) {
             if (entry === undefined) return Option.none();
@@ -377,12 +365,12 @@ const make = Effect.gen(function* () {
               ),
             );
           }
-          const reports = [
+          const reports = boundStaleReports([
             ...(entry?.reports.filter((report) => report.threadId !== threadId) ?? []),
             // A report its thread's current session didn't make, such as a late one after the
             // session ended or the thread switched instance, is stale: shown, but never live.
             { threadId, status, live: sessionStandsBehind(session, key) },
-          ];
+          ]);
           const next = { reports, failure: summarizeStartup(key, reports, entry?.failure) };
           return Option.some(
             withStartupEntries(

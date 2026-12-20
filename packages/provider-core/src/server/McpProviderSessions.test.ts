@@ -9,6 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
+import { boundStaleReports } from "./mcpStartupReports.ts";
 
 it.effect("a healthy server cannot clear a different project’s same-named MCP failure", () =>
   Effect.gen(function* () {
@@ -156,6 +157,163 @@ it.effect("a thread's late report for its previous instance is stale", () =>
     assert.lengthOf(yield* sessions.startupFailures, 1);
     yield* sessions.reportStartup(b, codex, name, null);
     assert.deepEqual(yield* sessions.startupFailures, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+describe("stale startup reports stay bounded", () => {
+  const instance = ProviderInstanceId.make("codex");
+  const name = "logs";
+  const project = ProjectId.make("project-p");
+  const signIn = (threadId: ThreadId) => ({
+    threadId,
+    providerThreadId: ProviderThreadId.make(`provider-${threadId}`),
+  });
+  const open = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: `${threadId}-session`,
+        providerInstanceId: instance,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+        mcpProject: { id: project, servers: new Set([name]) },
+        tools: {
+          servers: [{ name, transport: { type: "stdio", command: "logs", args: [], env: [] } }],
+          disabledSkills: [],
+          fingerprint: threadId,
+        },
+      });
+    });
+  const shown = Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    return (yield* sessions.startupFailures).map((failure) => [
+      failure.definedBy,
+      failure.signIn?.threadId ?? null,
+    ]);
+  });
+
+  it("keeps every live report and only the newest stale ones", () => {
+    const report = (id: string, live: boolean, withSignIn: boolean) => ({
+      threadId: ThreadId.make(id),
+      live,
+      status: { canDisable: true, ...(withSignIn ? { signIn: signIn(ThreadId.make(id)) } : {}) },
+    });
+    const reports = [
+      report("old-signed", false, true),
+      report("live-a", true, true),
+      report("new-signed", false, true),
+      report("old", false, false),
+      report("live-b", true, false),
+      report("new", false, false),
+    ];
+    assert.deepEqual(
+      boundStaleReports(reports).map((kept) => kept.threadId),
+      ["live-a", "new-signed", "live-b", "new"],
+    );
+  });
+
+  it.effect("a pruned stale sign-in isn't offered again after newer evidence", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const [a, b] = [ThreadId.make("a"), ThreadId.make("b")];
+      for (const threadId of [a, b]) {
+        yield* open(threadId);
+        yield* sessions.reportStartup(threadId, instance, name, {
+          canDisable: true,
+          signIn: signIn(threadId),
+        });
+        yield* sessions.clear(threadId);
+      }
+      assert.deepEqual(yield* shown, [["project", b]]);
+      // B reopens and fails without a sign-in: A's older stale sign-in was pruned, so none shows.
+      yield* open(b);
+      yield* sessions.reportStartup(b, instance, name, { canDisable: true });
+      assert.deepEqual(yield* shown, [["project", null]]);
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+});
+
+it.effect("a late report without a session is ignored, whatever rows exist", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instance = ProviderInstanceId.make("codex");
+    const name = "logs";
+    const signIn = (threadId: ThreadId) => ({
+      threadId,
+      providerThreadId: ProviderThreadId.make(`provider-${threadId}`),
+    });
+    const open = (threadId: ThreadId, project: string | null, supplied = false) =>
+      sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: `${threadId}-${project}`,
+        providerInstanceId: instance,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+        ...(project === null
+          ? {}
+          : {
+              mcpProject: {
+                id: ProjectId.make(project),
+                servers: new Set(supplied ? [name] : []),
+              },
+            }),
+        ...(supplied
+          ? {
+              tools: {
+                servers: [
+                  { name, transport: { type: "stdio", command: "logs", args: [], env: [] } },
+                ],
+                disabledSkills: [],
+                fingerprint: threadId,
+              },
+            }
+          : {}),
+      });
+    const shown = Effect.map(sessions.startupFailures, (failures) =>
+      failures.map((failure) => [
+        failure.definedBy,
+        failure.projectId,
+        failure.canDisable,
+        failure.signIn?.providerThreadId ?? null,
+      ]),
+    );
+    const fail = (threadId: ThreadId, canDisable = true) =>
+      sessions.reportStartup(threadId, instance, name, { canDisable, signIn: signIn(threadId) });
+
+    // Closed before its first failure: the delayed one creates no row anywhere.
+    const early = ThreadId.make("early");
+    yield* open(early, "project-p", true);
+    yield* sessions.clear(early);
+    yield* fail(early);
+    assert.deepEqual(yield* shown, []);
+
+    // A failed with no project (say a settings read failed) and in project-p, then closed; B's
+    // newer report prunes A's project one, so A's surviving report says nothing of the origin.
+    const [seed, a, b] = ["seed", "a", "b"].map((id) => ThreadId.make(id)) as [
+      ThreadId,
+      ThreadId,
+      ThreadId,
+    ];
+    for (const [threadId, project] of [
+      [seed, "project-p"],
+      [a, null],
+      [a, "project-p"],
+      [b, "project-p"],
+    ] as const) {
+      yield* open(threadId, project);
+      yield* fail(threadId);
+      yield* sessions.clear(threadId);
+    }
+    const before = yield* shown;
+    yield* sessions.reportStartup(a, instance, name, null);
+    assert.deepEqual(yield* shown, before);
+    yield* fail(a, false);
+    assert.deepEqual(yield* shown, before);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 

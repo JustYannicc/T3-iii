@@ -8,7 +8,7 @@ export type StartupFailure = McpStartupFailure & { readonly instanceId: Provider
 export type StartupStatus = Pick<McpStartupFailure, "canDisable" | "signIn">;
 
 /** One thread's latest failed start of a server; `live` while its current session made it. */
-interface StartupReport {
+export interface StartupReport {
   readonly threadId: ThreadId;
   readonly status: StartupStatus;
   readonly live: boolean;
@@ -30,6 +30,19 @@ export interface StartupState {
 }
 
 export type StartupKey = Pick<StartupFailure, "instanceId" | "name" | "definedBy" | "projectId">;
+
+/**
+ * Keeps every live report, but of the stale ones only the newest and the newest with a sign-in:
+ * closed threads' reports stay bounded. A stale sign-in past those is no longer offered, and a
+ * pruned thread's late success no longer settles the stale ones left.
+ */
+export const boundStaleReports = (
+  reports: ReadonlyArray<StartupReport>,
+): ReadonlyArray<StartupReport> => {
+  const newest = reports.findLast((report) => !report.live);
+  const newestSignIn = reports.findLast((report) => !report.live && report.status.signIn);
+  return reports.filter((report) => report.live || report === newest || report === newestSignIn);
+};
 
 export const summarizeStartup = (
   key: StartupKey,
@@ -103,8 +116,10 @@ export const demoteStartupReports = (
       current,
       current.entries.map((entry) => {
         if (!stale(entry)) return entry;
-        const reports = entry.reports.map((report) =>
-          report.threadId === threadId ? { ...report, live: false } : report,
+        const reports = boundStaleReports(
+          entry.reports.map((report) =>
+            report.threadId === threadId ? { ...report, live: false } : report,
+          ),
         );
         return { reports, failure: summarizeStartup(entry.failure, reports, entry.failure) };
       }),

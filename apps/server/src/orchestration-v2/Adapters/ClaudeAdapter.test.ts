@@ -4908,6 +4908,8 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 },
               },
             });
+            // As ProviderSessionManager prepares before the provider starts.
+            yield* sessions.set(makeMcpSession(h.threadId));
             yield* h.startTurn("Plan the sprint");
             yield* h.claude.emitAndWait(
               F.init({
@@ -5020,6 +5022,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             const h = yield* makeClaudeHarness({
               query: { mcp: { unavailableMcpServers: ["offline"] } },
             });
+            yield* sessions.set(makeMcpSession(h.threadId));
             yield* h.startTurn("Plan the sprint");
             yield* h.finishTurn("Planned");
             assert.deepEqual(
@@ -5043,6 +5046,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 },
               },
             });
+            yield* sessions.set(makeMcpSession(h.threadId));
             yield* h.startTurn("One");
             yield* h.claude.emitAndWait(
               F.init({ mcp_servers: [{ name: "linear", status: linearStatus }] }),
