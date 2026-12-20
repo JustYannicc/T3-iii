@@ -8,9 +8,6 @@ Links **never** auto-send or change your permission mode, branch, or worktree. T
 
 - **From the composer**: Open the command palette and choose **Copy prompt link** (or **Copy prompt link with repo and model** in a project with a recognized source control host).
 - **From a sent message**: Click **Copy prompt link**.
-
-In a browser, the copied link is your host's own address (`https://<your-host>/new?…`). The desktop and mobile apps copy their own `t3code://new?…` link instead.
-
 - **By hand** (URL-encode the prompt, e.g. with `encodeURIComponent`):
 
 ```text
@@ -27,9 +24,11 @@ t3code://new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 | `model`    | Model ID or name for that provider.                               |
 | `pr`       | Pull request: `owner/name/123` on GitHub, or a pull request URL.  |
 
+In a browser, **Copy prompt link** copies your host's own address (`https://<your-host>/new?…`). The desktop and mobile apps copy their own `t3code://new?…` link instead. Markdown on GitHub and in T3 Code does not make `t3code://` links clickable, so paste one into a browser's address bar to open it.
+
 ## How links open
 
-A link on your host's address opens in any browser that can reach your host. A `t3code://` link opens the desktop or mobile app. Older `app.t3.codes` links still open in the desktop app; in a browser they go to the hosted app.
+A link on your host's address opens in any browser that can reach your host. A `t3code://` link opens the desktop or mobile app. Older `app.t3.codes` links still work when they reach the desktop or mobile app; opened in a browser, they go to the hosted app.
 
 - **No `repo`**: Opens a no-project draft on your last-used machine.
 - **`repo`**: Opens in your most recent project for that repo (or offers **Clone** / **Use without project**).

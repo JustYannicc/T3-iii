@@ -27,6 +27,8 @@ import { draftModelSelectionApplies } from "~/lib/chatThreadActions";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { getMessages, msg } from "gt-react";
 
+const APP_SCHEME = /^t3code(?:-[a-z]+)?:$/;
+
 /**
  * A shareable link to a prompt, or null when the prompt cannot fit in one. A page the host serves
  * links to its own `/new`; the desktop window's `t3code://app` page has no address another device
@@ -45,9 +47,12 @@ export function promptLinkFor(
   if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
   if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;
   const link = { prompt: trimmed, ...context };
-  return page?.protocol === "http:" || page?.protocol === "https:"
-    ? buildNewThreadLink({ ...link, origin: page.origin })
-    : buildNewThreadAppLink(link);
+  if (page?.protocol === "http:" || page?.protocol === "https:") {
+    return buildNewThreadLink({ ...link, origin: page.origin });
+  }
+  // A dev desktop window runs on `t3code-dev:`, so its links open that build.
+  const scheme = page && APP_SCHEME.test(page.protocol) ? page.protocol.slice(0, -1) : undefined;
+  return buildNewThreadAppLink(link, scheme);
 }
 
 export function promptLinkRepositoryOf(

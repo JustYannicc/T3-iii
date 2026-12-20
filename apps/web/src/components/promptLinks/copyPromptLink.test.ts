@@ -16,6 +16,8 @@ describe("promptLinkFor", () => {
     );
     const desktop = { protocol: "t3code:", origin: "null" };
     expect(promptLinkFor("Fix it", undefined, desktop)).toBe("t3code://new?prompt=Fix+it");
+    const devDesktop = { protocol: "t3code-dev:", origin: "null" };
+    expect(promptLinkFor("Fix it", undefined, devDesktop)).toBe("t3code-dev://new?prompt=Fix+it");
   });
 });
 
