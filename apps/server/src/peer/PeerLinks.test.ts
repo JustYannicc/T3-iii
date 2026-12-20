@@ -186,6 +186,41 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a single host refuses new links and drops a stored one without calling its peer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const stock = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const pairing = yield* b.auth.issuePairingCredential({
+        access: "auto",
+        purpose: "peer-link",
+      });
+      yield* Context.get(stock, PeerLinks.PeerLinks).link({
+        url: b.url,
+        pairingCode: pairing.credential,
+        access: "auto",
+      });
+      // The same stored link, read by this build's single host.
+      const links = yield* PeerLinks.layer.pipe(
+        Layer.provide(Layer.succeedContext(stock)),
+        Layer.build,
+        Effect.map((context) => Context.get(context, PeerLinks.PeerLinks)),
+      );
+      yield* Ref.set(b.bearers, []);
+      yield* Ref.set(b.probes, 0);
+      const refused = yield* links
+        .link({ url: b.url, pairingCode: "not-a-code", access: "auto" })
+        .pipe(Effect.flip);
+      expect(refused.reason).toBe("disabled");
+      expect((yield* links.list).map(({ status }) => status)).toEqual(["unreachable"]);
+      expect(yield* links.unlink(box.environmentId)).toEqual({ removed: true, endedThere: false });
+      expect(yield* links.list).toEqual([]);
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+      expect(yield* Ref.get(b.probes)).toBe(0);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("the peer names a linked environment by its current name after it is renamed", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -5,7 +5,6 @@ import {
   EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
-  managedCapabilityDenial,
   MCP_PEER_LINK_SOFTWARE_ID,
   type PeerLink,
   type PeerLinkCreateInput,
@@ -42,6 +41,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
@@ -252,7 +252,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
-  const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
+  const disabled = yield* ManagedLimits.linkedEnvironmentsDenial(serverSettings.managedPolicy);
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -752,7 +752,8 @@ const make = Effect.gen(function* () {
             ),
           );
         yield* secrets.remove(row.secret_name).pipe(Effect.catch(failStorage));
-        if (Option.isSome(token)) {
+        // With links off this host contacts no peer, so the peer ends its own session.
+        if (Option.isSome(token) && disabled === undefined) {
           endedThere = yield* revokeAtPeer(
             environmentId,
             row.urls_json,

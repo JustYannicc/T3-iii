@@ -36,6 +36,7 @@ import {
   RELAY_URL_SECRET,
 } from "./config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const encode = (value: string) => new TextEncoder().encode(value);
@@ -85,11 +86,16 @@ const makeEndpointRuntimeLayer = (
     }),
   );
 
-const makeBaseLayer = (prefix: string, managedPolicy = ManagedPolicy.layerTest()) => {
+const makeBaseLayer = (
+  prefix: string,
+  managedPolicy = ManagedPolicy.layerTest(),
+  singleHost = SingleHost.layerStockForTests,
+) => {
   const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix }).pipe(
     Layer.provide(NodeServices.layer),
   );
   return Layer.mergeAll(
+    singleHost,
     NodeServices.layer,
     NodePlatformCrypto.layer,
     layerConfig,
@@ -333,82 +339,105 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
   ),
 );
 
-it.effect("unlinks on startup and refuses to link when the policy turns Connect off", () =>
-  Effect.gen(function* () {
-    const appliedConfigs: Array<unknown> = [];
-    const layerBase = makeBaseLayer(
-      "t3-cloud-link-policy-",
-      ManagedPolicy.layerTest({
-        schemaVersion: 1,
-        organization: "Example Corp",
-        limits: { connect: false },
-      }),
-    );
-    const layerSecrets = ServerSecretStore.layer.pipe(
-      Layer.tap((context) => {
-        const store = Context.get(context, ServerSecretStore.ServerSecretStore);
-        return Effect.all([
-          store.set(CLOUD_LINKED_USER_ID, encode("user-1")),
-          store.set(RELAY_URL_SECRET, encode("https://relay.test")),
-        ]);
-      }),
-      Layer.provide(layerBase),
-    );
-    const layerEndpointRuntime = makeEndpointRuntimeLayer((config) =>
-      Effect.sync(() => {
-        appliedConfigs.push(config);
-        return { status: "disabled" as const };
-      }),
-    );
-    const layerHttpClient = Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make(() => Effect.die("unused")),
-    );
-    const layerDependencies = Layer.mergeAll(
-      layerBase,
-      layerSecrets,
-      layerTestServerEnvironment,
-      layerEndpointRuntime,
-      ConnectReachability.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(layerEndpointRuntime, layerSecrets, layerHttpClient, layerBase),
-        ),
-      ),
-      EnvironmentAuth.layer.pipe(Layer.provide(layerSecrets), Layer.provide(layerBase)),
-      CliTokenManager.layer.pipe(
-        Layer.provide(ExternalLauncher.layer),
-        Layer.provide(Layer.mergeAll(layerSecrets, layerHttpClient, layerBase)),
-      ),
-      layerTestHttpServer,
-      layerHttpClient,
-    );
-    yield* Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      const secrets = yield* ServerSecretStore.ServerSecretStore;
-      assert.isTrue(Option.isNone(yield* secrets.get(CLOUD_LINKED_USER_ID)));
-      assert.deepEqual(appliedConfigs, [null]);
+const singleHostCases = [
+  {
+    policy: ManagedPolicy.layerTest(),
+    refusal:
+      "T3-iii's policy does not allow T3 Connect, because every client connects to this host directly.",
+  },
+  {
+    policy: ManagedPolicy.layerTest({
+      schemaVersion: 1,
+      organization: "Example Corp",
+      limits: { connect: false },
+    }),
+    refusal: "Example Corp's policy does not allow T3 Connect.",
+  },
+];
 
-      const applyError = yield* link
-        .applyRelayConfig({
-          relayUrl: "https://relay.test",
-          cloudUserId: "user-1",
-          environmentCredential: "credential",
-          cloudMintPublicKey: cloudMintKeys.publicKey,
-          endpointRuntime: null,
-        })
-        .pipe(Effect.flip);
-      const mintError = yield* link.mintCredential({ proof: "unused-proof" }).pipe(Effect.flip);
-      assert.equal(applyError.message, "Example Corp's policy does not allow T3 Connect.");
-      assert.equal(mintError._tag, "ManagedPolicyRefusedError");
-    }).pipe(
-      Effect.provide(
-        CloudLink.layerWithAwarenessCatchUp().pipe(
-          Layer.provideMerge(EnvironmentKeys.layer),
-          Layer.provideMerge(layerDependencies),
-        ),
-      ),
-    );
-  }),
+it.effect("a single host refuses T3 Connect and leaves a stored link as it was", () =>
+  Effect.forEach(
+    singleHostCases,
+    ({ policy, refusal }) =>
+      Effect.gen(function* () {
+        const appliedConfigs: Array<unknown> = [];
+        const layerBase = makeBaseLayer("t3-cloud-link-single-host-", policy, Layer.empty);
+        const layerSecrets = ServerSecretStore.layer.pipe(
+          Layer.tap((context) => {
+            const store = Context.get(context, ServerSecretStore.ServerSecretStore);
+            return Effect.all([
+              store.set(CLOUD_LINKED_USER_ID, encode("user-1")),
+              store.set(RELAY_URL_SECRET, encode("https://relay.test")),
+            ]);
+          }),
+          Layer.provide(layerBase),
+        );
+        const layerEndpointRuntime = makeEndpointRuntimeLayer((config) =>
+          Effect.sync(() => {
+            appliedConfigs.push(config);
+            return { status: "disabled" as const };
+          }),
+        );
+        const layerHttpClient = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("unused")),
+        );
+        const layerDependencies = Layer.mergeAll(
+          layerBase,
+          layerSecrets,
+          layerTestServerEnvironment,
+          layerEndpointRuntime,
+          ConnectReachability.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(layerEndpointRuntime, layerSecrets, layerHttpClient, layerBase),
+            ),
+          ),
+          EnvironmentAuth.layer.pipe(Layer.provide(layerSecrets), Layer.provide(layerBase)),
+          CliTokenManager.layer.pipe(
+            Layer.provide(ExternalLauncher.layer),
+            Layer.provide(Layer.mergeAll(layerSecrets, layerHttpClient, layerBase)),
+          ),
+          layerTestHttpServer,
+          layerHttpClient,
+        );
+        yield* Effect.gen(function* () {
+          const link = yield* CloudLink.CloudLink;
+          const secrets = yield* ServerSecretStore.ServerSecretStore;
+          const stored = () =>
+            Effect.all([secrets.get(CLOUD_LINKED_USER_ID), secrets.get(RELAY_URL_SECRET)]).pipe(
+              Effect.map((values) => values.map(Option.isSome)),
+            );
+          // Nothing is unlinked or torn down: the HTTP client dies if the relay is called.
+          assert.deepEqual(yield* stored(), [true, true]);
+          assert.deepEqual(appliedConfigs, []);
+          assert.isFalse((yield* link.linkState()).linked);
+          yield* link.unlink();
+          assert.deepEqual(yield* stored(), [true, true]);
+          assert.isFalse(yield* link.releaseManagedTunnelOnShutdown());
+
+          const applyError = yield* link
+            .applyRelayConfig({
+              relayUrl: "https://relay.test",
+              cloudUserId: "user-1",
+              environmentCredential: "credential",
+              cloudMintPublicKey: cloudMintKeys.publicKey,
+              endpointRuntime: null,
+            })
+            .pipe(Effect.flip);
+          const mintError = yield* link.mintCredential({ proof: "unused-proof" }).pipe(Effect.flip);
+          assert.equal(applyError.message, refusal);
+          assert.equal(mintError._tag, "ManagedPolicyRefusedError");
+        }).pipe(
+          Effect.provide(
+            CloudLink.layerWithAwarenessCatchUp().pipe(
+              Layer.provideMerge(EnvironmentKeys.layer),
+              Layer.provideMerge(layerDependencies),
+            ),
+          ),
+        );
+      }),
+    { discard: true },
+  ),
 );
 
 it.effect("clears and cancels pending host enrollment on unlink and skips stale host links", () => {

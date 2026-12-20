@@ -24,7 +24,6 @@ import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "eff
 import {
   AuthSessionId,
   DeviceToolError,
-  managedCapabilityDenial,
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
@@ -38,6 +37,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -329,7 +329,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
-  const linksDisabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
+  const linksDisabled = yield* ManagedLimits.linkedEnvironmentsDenial(serverSettings.managedPolicy);
   // A managed policy turns links off here: they wait until it no longer does.
   const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
     { error: "linked_environments_off", message: linksDisabled },

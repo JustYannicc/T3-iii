@@ -59,6 +59,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
+import * as SingleHost from "../../policy/singleHost.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../PeerMcpClient.ts";
@@ -260,7 +261,7 @@ const serveBox = (
       getDescriptor: Effect.succeed(descriptor),
     });
     const layerBoxPeerLinks = PeerMcpClient.layer.pipe(
-      Layer.provideMerge(PeerLinks.layer),
+      Layer.provideMerge(PeerLinks.layer.pipe(Layer.provide(SingleHost.layerStockForTests))),
       Layer.provide(FetchHttpClient.layer),
     );
     const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(

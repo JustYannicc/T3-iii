@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import * as SingleHost from "../policy/singleHost.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
@@ -278,6 +279,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
         EnvironmentKeys.layer,
         ServerEnvironment.layerIdentity,
         FetchHttpClient.layer,
+        SingleHost.layerStockForTests,
       ).pipe(
         Layer.provideMerge(layerSecrets),
         Layer.provide(layerConfig),

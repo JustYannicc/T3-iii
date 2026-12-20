@@ -30,6 +30,7 @@ import * as McpOAuthHttp from "./mcpOAuthHttp.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 
 class AuthTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.auth)
@@ -59,7 +60,7 @@ const makeLayerRoutes = (
       Layer.provide(AuthHttp.layer),
       Layer.provide(
         McpOAuthHttp.layerWithLinkState(() => Effect.succeed(linkState)).pipe(
-          Layer.provide(McpOAuth.layer),
+          Layer.provide(McpOAuth.layer.pipe(Layer.provide(SingleHost.layerStockForTests))),
           Layer.provide(ServerSettings.layerTest()),
         ),
       ),

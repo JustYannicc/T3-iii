@@ -48,6 +48,7 @@ import { consumeCloudReplayGuards } from "./CloudLink.ts";
 import { managedTunnelStartupAction } from "./managedTunnelStartup.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const idleHttpServer = HttpServer.HttpServer.of({
@@ -155,7 +156,10 @@ describe("releaseManagedTunnelOnShutdown", () => {
           .set("cloud-cli-oauth-token", new TextEncoder().encode(JSON.stringify(cliToken)))
           .pipe(Effect.as(harness.store)),
       );
-      const layerManagedPolicy = ManagedPolicy.layerTest();
+      const layerManagedPolicy = Layer.merge(
+        ManagedPolicy.layerTest(),
+        SingleHost.layerStockForTests,
+      );
       const layerHttpClient = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
