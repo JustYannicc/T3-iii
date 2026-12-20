@@ -13,6 +13,7 @@ import * as NetService from "@t3tools/shared/Net";
 import * as EnvironmentAuthPolicy from "../auth/EnvironmentAuthPolicy.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
+import * as SingleHost from "./singleHost.ts";
 
 const policy = (limits?: ManagedPolicyDocument["limits"]) => ({
   document: {
@@ -111,8 +112,29 @@ it.effect("tells clients Connect is off when the policy leaves out remote client
       clients: ["desktop", "local-browser"],
       connect: false,
     });
-    assert.isTrue(ManagedLimits.allowsConnect(policy({ clients: ["remote"] })));
-    assert.isFalse(ManagedLimits.allowsConnect(policy({ connect: false })));
+    assert.isTrue(ManagedLimits.policyAllowsConnect(policy({ clients: ["remote"] })));
+    assert.isFalse(ManagedLimits.policyAllowsConnect(policy({ connect: false })));
+  }),
+);
+
+it.effect("a single host never runs T3 Connect or links, even where the policy allows them", () =>
+  Effect.gen(function* () {
+    const allowing = policy({ clients: ["remote"] });
+    assert.isFalse(yield* ManagedLimits.allowsConnect(allowing));
+    assert.isFalse(yield* ManagedLimits.allowsConnect({ document: undefined }));
+    assert.equal(
+      ManagedLimits.refuseConnect(allowing).message,
+      "T3-iii's policy does not allow T3 Connect, because every client connects to this host directly.",
+    );
+    assert.equal(
+      yield* ManagedLimits.linkedEnvironmentsDenial(undefined),
+      "T3-iii runs as a single host, so it does not link other environments.",
+    );
+    // The stock behaviour the remaining Connect and link tests cover.
+    yield* Effect.gen(function* () {
+      assert.isTrue(yield* ManagedLimits.allowsConnect(allowing));
+      assert.isUndefined(yield* ManagedLimits.linkedEnvironmentsDenial(undefined));
+    }).pipe(Effect.provide(SingleHost.layerStockForTests));
   }),
 );
 

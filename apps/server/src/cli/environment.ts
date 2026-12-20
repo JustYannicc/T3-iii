@@ -312,7 +312,7 @@ const environmentUnlinkCommand = Command.make("unlink", {
             ? `No linked environment ${flags.environmentId}.\n`
             : endedThere
               ? `Forgot ${flags.environmentId} and ended its session there.\n`
-              : `Forgot ${flags.environmentId}. It did not answer, so revoke it in that environment's Sharing & access to end its session there.\n`,
+              : `Forgot ${flags.environmentId}. Its session there was not ended, so revoke it in that environment's Sharing & access.\n`,
         );
       }),
     ),

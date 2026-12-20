@@ -1799,14 +1799,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("issue-credential")),
   );
 
-  if (!ManagedLimits.allowsConnect(managedPolicy)) {
-    // Reading state and unlinking stay available so clients can show and leave the old link.
-    yield* unlink().pipe(
-      Effect.tap(() => Effect.logInfo("T3 Connect is off by managed policy; unlinked.")),
-      Effect.catch((cause) =>
-        Effect.logWarning("Failed to unlink T3 Connect turned off by managed policy", { cause }),
-      ),
-    );
+  if (!(yield* ManagedLimits.allowsConnect(managedPolicy))) {
+    // A single host never calls the relay, so a link stored before stays as it was, unused.
     const refused = Effect.fn("CloudLink.refusedByPolicy")(function* () {
       return yield* ManagedLimits.refuseConnect(managedPolicy);
     });
@@ -1818,8 +1812,18 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     return CloudLink.of({
       linkProof: refused,
       applyRelayConfig: refused,
-      linkState,
-      unlink,
+      linkState: Effect.fn("CloudLink.linkStateByPolicy")(() =>
+        Effect.succeed({
+          linked: false,
+          cloudUserId: null,
+          relayUrl: null,
+          relayIssuer: null,
+          publishAgentActivity: false,
+        }),
+      ),
+      unlink: Effect.fn("CloudLink.unlinkByPolicy")(() =>
+        Effect.succeed({ ok: true, endpointRuntimeStatus: null }),
+      ),
       updatePreferences: refused,
       updateLiveActivityPreference: refused,
       answerHealthRequest: refused,
@@ -1829,7 +1833,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       registerManagedTunnelRecovery: notLinked,
       recoverManagedTunnel: notStarted,
       startManagedTunnelIfOriginConfirmed: notStarted,
-      releaseManagedTunnelOnShutdown,
+      releaseManagedTunnelOnShutdown: notStarted,
     });
   }
 

@@ -37,6 +37,7 @@ import * as PeerLinks from "./PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 
 class PeerTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.metadata)
@@ -134,6 +135,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       ),
       routes,
     ).pipe(
+      Layer.provide(SingleHost.layerStockForTests),
       Layer.provide(layerRecordBearers),
       Layer.provide(layerEnvironment),
       Layer.provide(Layer.succeedContext(authContext)),
@@ -191,6 +193,7 @@ export const layerLinkingEnvironment = <E = never>(
 ) =>
   PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
+    Layer.provide(SingleHost.layerStockForTests),
     Layer.provideMerge(settings),
     Layer.provideMerge(database),
     Layer.provideMerge(secrets),

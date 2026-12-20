@@ -41,6 +41,7 @@ import * as ConnectHttp from "./http.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const DESKTOP_BOOTSTRAP_TOKEN = "test-desktop-bootstrap-token";
@@ -90,6 +91,7 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provide(EnvironmentAuth.layer),
   Layer.provide([
     ManagedPolicy.layerTest(),
+    SingleHost.layerStockForTests,
     SqlitePersistence.layerMemory,
     ServerEnvironment.layerIdentity,
     Layer.succeed(

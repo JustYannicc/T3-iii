@@ -153,6 +153,7 @@ import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
+import { SingleHost } from "./policy/singleHost.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
@@ -386,7 +387,7 @@ const layerRelayClient = Layer.unwrap(
     const config = yield* ServerConfig.ServerConfig;
     const policy = yield* ManagedPolicy.ManagedPolicy;
     const layerCloudflared = RelayClient.layerCloudflared({ baseDir: config.baseDir });
-    if (ManagedLimits.allowsConnect(policy)) return layerCloudflared;
+    if (yield* ManagedLimits.allowsConnect(policy)) return layerCloudflared;
     // The connector only carries T3 Connect, so a policy without Connect never installs one.
     const refused = Effect.fn("RelayClient.installRefusedByPolicy")(function* () {
       return yield* new RelayClient.RelayClientInstallError({
@@ -670,6 +671,8 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
   Effect.gen(function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     return Effect.gen(function* () {
+      // A stored relay link would publish a webhook address this host no longer answers on.
+      if (yield* SingleHost) return { relayHookBaseUrl: null };
       const [relayUrl, tunnelConfig] = yield* Effect.all([
         secrets.get(RELAY_URL_SECRET),
         secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
@@ -1046,11 +1049,16 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
   ),
-  // Follows delegated tasks running in linked environments, including after a restart.
+  // Follows delegated tasks running in linked environments, including after a restart. With links
+  // off they could never be reached, so they stay as they are.
   Layer.effectDiscard(
-    RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
+    Effect.gen(function* () {
+      if ((yield* PeerLinks.PeerLinks).disabled !== undefined) return;
+      yield* (yield* RemoteDelegation.RemoteDelegation).start();
+    }),
   ),
-  // Runs moves that waited for a turn to end, and settles any a restart cut short.
+  // Runs moves that waited for a turn to end, and settles any a restart cut short. With links off
+  // a move fails here, before any peer is called, so its thread is usable again.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
@@ -1227,8 +1235,8 @@ const layerMakeServer = Layer.unwrap(
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
-        // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
-        if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
+        // Without T3 Connect a stored link stays as it was and nothing is restored from it.
+        if (!(yield* ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy))) {
           yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
           return;
         }

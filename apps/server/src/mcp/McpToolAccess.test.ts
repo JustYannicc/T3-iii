@@ -30,6 +30,7 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -648,6 +649,7 @@ const makeLinkedProbeServer = () => {
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerPeerForwarding),
     Layer.provideMerge(layerThreads),
+    Layer.provide(SingleHost.layerStockForTests),
   );
 };
 

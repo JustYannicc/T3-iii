@@ -48,6 +48,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
@@ -155,6 +156,7 @@ const serveBox = <E = never, R = never>(options?: {
         Layer.mergeAll(
           Layer.succeedContext(coreContext),
           Layer.succeed(ThreadManagement.ThreadManagementService, wrappedThreads),
+          SingleHost.layerStockForTests,
         ),
       ),
     );

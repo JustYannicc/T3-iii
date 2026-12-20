@@ -16,6 +16,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
 import { descriptorOf, servePeer } from "../peer/PeerLinks.testkit.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -63,7 +64,16 @@ it.effect("links a file of environments, reports each line, and fails when one d
         `# fleet\n${one.url} ${firstCode}\n\n${two.url} not-a-code\n${three.url} ${thirdCode}\n`,
       );
       const link = (from: string) =>
-        runCli(["environment", "link", "--from", from, "--access", "auto", "--base-dir", baseDir]);
+        runCli([
+          "environment",
+          "link",
+          "--from",
+          from,
+          "--access",
+          "auto",
+          "--base-dir",
+          baseDir,
+        ]).pipe(Effect.provide(SingleHost.layerStockForTests));
 
       const conflict = yield* runCli([
         "environment",

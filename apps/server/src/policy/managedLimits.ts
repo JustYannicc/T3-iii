@@ -4,10 +4,12 @@
  *
  * @module managedLimits
  */
-import type {
-  ManagedPolicyClient,
-  ManagedPolicyDocument,
-  ServerAuthPolicy,
+import {
+  managedCapabilityDenial,
+  type ManagedPolicyClient,
+  type ManagedPolicyDocument,
+  type ManagedPolicySummary,
+  type ServerAuthPolicy,
 } from "@t3tools/contracts";
 import {
   disableTailscaleServe,
@@ -25,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as NetService from "@t3tools/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
+import { SingleHost } from "./singleHost.ts";
 
 type PolicyDocument = { readonly document: ManagedPolicyDocument | undefined };
 
@@ -72,9 +75,26 @@ export function allowsAuthPolicy(policy: PolicyDocument, authPolicy: ServerAuthP
 export const allowsRemoteClients = (policy: PolicyDocument) =>
   allowsAuthPolicy(policy, "remote-reachable");
 
-/** T3 Connect is a way for remote clients in, so a policy without `remote` turns it off too. */
-export const allowsConnect = (policy: PolicyDocument) =>
+/** What the policy file says: T3 Connect is a way for remote clients in, so no `remote` turns it off too. */
+export const policyAllowsConnect = (policy: PolicyDocument) =>
   policy.document?.limits?.connect !== false && allowsRemoteClients(policy);
+
+/** Whether T3 Connect may run: never on a single host, whatever the policy or stored link says. */
+export const allowsConnect = (policy: PolicyDocument) =>
+  Effect.map(SingleHost, (singleHost) => !singleHost && policyAllowsConnect(policy));
+
+const SINGLE_HOST = "T3-iii";
+
+/** Why linked environments are off: a policy's own reason, else the single host's. */
+export const linkedEnvironmentsDenial = (summary: ManagedPolicySummary | undefined) =>
+  Effect.map(
+    SingleHost,
+    (singleHost) =>
+      managedCapabilityDenial(summary, "linkedEnvironments") ??
+      (singleHost
+        ? `${SINGLE_HOST} runs as a single host, so it does not link other environments.`
+        : undefined),
+  );
 
 const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
   new ManagedPolicyRefusedError({
@@ -83,7 +103,14 @@ const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
     ...(detail === undefined ? {} : { detail }),
   });
 
-export const refuseConnect = (policy: PolicyDocument) => refuse(policy, "T3 Connect");
+export const refuseConnect = (policy: PolicyDocument) =>
+  policyAllowsConnect(policy)
+    ? new ManagedPolicyRefusedError({
+        organization: SINGLE_HOST,
+        action: "T3 Connect",
+        detail: "because every client connects to this host directly",
+      })
+    : refuse(policy, "T3 Connect");
 
 const isEnotdir = (cause: unknown) =>
   cause instanceof Error && "code" in cause && cause.code === "ENOTDIR";

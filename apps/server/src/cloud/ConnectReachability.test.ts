@@ -29,6 +29,7 @@ import { CLOUD_ENDPOINT_RUNTIME_CONFIG } from "./config.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import { classifyReachability, type ReachabilityFacts } from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 
 const checkedAt = "2026-10-19T00:00:00.000Z";
 const connected = {
@@ -86,6 +87,7 @@ const reachabilityLayer = (
   ConnectReachability.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        SingleHost.layerStockForTests,
         Layer.succeed(
           ManagedEndpointRuntime.CloudManagedEndpointRuntime,
           ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({

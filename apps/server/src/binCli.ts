@@ -54,7 +54,7 @@ const layerCliRuntime = Layer.mergeAll(
 );
 
 const connectPublicConfigMissingMessage =
-  "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration.";
+  "T3 Connect is not available: T3-iii runs as a single host that clients reach directly. Pair them with `t3 pair`.";
 
 class ConnectPublicConfigMissingError extends CliError.UserError {
   override get message() {
@@ -65,7 +65,7 @@ class ConnectPublicConfigMissingError extends CliError.UserError {
 const connectUnavailableCommand = Command.make("connect", {
   command: Argument.String("command").pipe(Argument.variadic),
 }).pipe(
-  Command.withDescription("T3 Connect is unavailable in builds without public configuration."),
+  Command.withDescription("T3 Connect is not available in T3-iii."),
   Command.unlisted,
   Command.withHandler(() =>
     Effect.fail(

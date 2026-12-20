@@ -17,6 +17,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as ServerConfig from "../config.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import { resolveCliAuthConfig } from "./config.ts";
 import { UpConnectHooks, upCommand } from "./up.ts";
 
@@ -54,6 +55,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           "--connect",
         ]).pipe(
           Effect.provideService(BootService.BootService, bootService),
+          Effect.provide(SingleHost.layerStockForTests),
           Effect.provideService(UpConnectHooks, {
             hasCloudPublicConfig: true,
             linkEnvironmentForConnect: () =>
