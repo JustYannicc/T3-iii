@@ -2282,11 +2282,18 @@ describe("iii limits sources", () => {
           const { sources, reads } = yield* start(door);
           door.respond = () => Response.json(doorAnswer(45));
           yield* TestClock.adjust("33 seconds");
-          // A normal refresh is still proving its binding when the retry wakes behind it.
+          // A normal refresh is still proving its binding when the retry wakes behind it. Waiting
+          // until it is inside the gate makes it hold the refresh lock before the clock moves.
+          const entered = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
-          secretGate = Deferred.await(release);
+          secretGate = Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          );
           const held = yield* Effect.forkChild(sources.refresh);
+          yield* Deferred.await(entered);
           yield* TestClock.adjust("2 seconds");
+          // The woken retry waits behind the held read.
+          expect(reads()).toBe(1);
           secretGate = Effect.void;
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(held);
