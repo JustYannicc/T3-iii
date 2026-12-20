@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 
 import * as DesktopAppSettings from "./DesktopAppSettings.ts";
 
-export const lockLocalExecution = (
+const lockLocalExecution = (
   settings: DesktopAppSettings.DesktopSettings,
 ): DesktopAppSettings.DesktopSettings => ({
   ...settings,
@@ -22,7 +22,7 @@ const lockChange = <E>(change: Effect.Effect<DesktopAppSettings.DesktopSettingsC
     changed,
   }));
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const inner = yield* DesktopAppSettings.make;
   const get = Effect.map(inner.get, lockLocalExecution);
   const unchanged = Effect.map(get, (settings) => ({ settings, changed: false }));
