@@ -12,12 +12,19 @@ export interface SecretKeepPurpose {
   readonly account?: string;
 }
 
-/** A kept key as the server may know it: never its value, locator or the provider's loan. */
-export interface KeptSecret {
+/** Where the consumer actually uses a key, which may differ from what was asked, such as a default account. */
+export interface KeptUse {
   readonly name: string;
-  /** Only `bound` is usable: the consumer holds the key. */
-  readonly consumer: "pending" | "bound" | "failed";
+  readonly service: string;
+  readonly site?: string;
+  readonly account?: string;
 }
+
+/** A kept key as the server may know it: never its value, locator or the provider's loan. */
+export type KeptSecret =
+  | { readonly name: string; readonly consumer: "pending" | "failed" }
+  /** Only `bound` is usable: the consumer holds the key, for `use`. */
+  | { readonly name: string; readonly consumer: "bound"; readonly use: KeptUse };
 
 export type SecretKeepRequestState =
   | { readonly state: "pending" }
@@ -34,6 +41,10 @@ export const SecretKeepFailureReason = Schema.Literals([
   "not_findable",
   "request_closed",
   "refused",
+  /** The request was opened for another purpose; a retry must ask for the same one. */
+  "purpose_mismatch",
+  /** The card was opened with another provider, or another setup of it, than is configured now. */
+  "keeper_changed",
   /** No configured provider can keep keys, or more than one could and none was chosen. */
   "unsupported",
   /** The provider kept the key, but its consumer could not take it. */
@@ -49,7 +60,9 @@ export class SecretKeepError extends Schema.TaggedError<SecretKeepError>()("Secr
 
 /**
  * Optional. `requestKey` is the server's stable id for one card, so every call is safe to retry:
- * the provider answers a repeated `ask`, `fulfil` or `pick` for it with the same outcome.
+ * the provider answers a repeated `ask`, `fulfil` or `pick` for it with the same outcome, and
+ * refuses an `ask` for it with another purpose (`purpose_mismatch`). `fulfil`, `find` and `pick`
+ * for a request it never opened fail with `request_closed`.
  */
 export interface SecretProviderKeeping<Config, R> {
   /** `existing` only when `name` is given and a live key matches it and `purpose` exactly. */

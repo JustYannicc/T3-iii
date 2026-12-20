@@ -22,6 +22,10 @@
     "./server/SecretKeeper": {
       "types": "./src/server/SecretKeeper.ts",
       "import": "./src/server/SecretKeeper.ts"
+    },
+    "./server/SecretKeeper.testkit": {
+      "types": "./src/server/SecretKeeper.testkit.ts",
+      "import": "./src/server/SecretKeeper.testkit.ts"
     }
   },
   "scripts": {
