@@ -16,25 +16,33 @@ import {
 } from "@t3tools/source-control-core/server/managedForgeReads";
 import {
   PullRequestProviderError,
+  type ProviderListCursor,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import { PAGE_SIZE } from "./gitLabIssueJson.ts";
 import {
+  changesCountOf,
   CommitRows,
   DiffRows,
   DiscussionRows,
   mayHaveWithheldDiff,
   MergeRequestRows,
-  followingPage,
-  toCursor,
-  parsePage,
+  rowIds,
   viaGlabDecoder,
   Viewer,
   withDetailedMergeability,
   withPositionType,
   type GitLabManagedReadsOptions,
 } from "./gitLabManagedJson.ts";
+import {
+  encodePageCursor,
+  followingPage,
+  pageFingerprint,
+  parsePageCursor,
+  readPages,
+  repeatsPage,
+} from "./gitLabManagedPaging.ts";
 import {
   decodeCommitsJson,
   decodeDiscussionsJson,
@@ -51,15 +59,53 @@ const MAX_DISCUSSION_PAGES = 5;
 /** Commit pages read; a merge request with more fails its activity, having no truncation flag. */
 const MAX_COMMIT_PAGES = 20;
 
+/** What tells one diff file from another: its paths, as the worker sent them. */
+function pathsOf(diff: unknown): unknown {
+  return typeof diff === "object" && diff !== null && "old_path" in diff && "new_path" in diff
+    ? [diff.old_path, diff.new_path]
+    : diff;
+}
+
 interface MergeRequestTarget {
   readonly host: string;
   readonly repository: string;
   readonly number: number;
 }
 
+/**
+ * Where a listing reads on, carried in the list cursor's `resumeAfter` as
+ * `page.offset.lastPage.fingerprint`: the page and row to start from, and the page just read with
+ * its fingerprint, so a later page repeating it is caught.
+ */
+const RESUME = /^([1-9]\d{0,6})\.(\d{1,3})\.([1-9]\d{0,6})\.([0-9a-f]{8})$/;
+
+interface ListPosition {
+  readonly page: number;
+  readonly skip: number;
+  readonly last: { readonly page: number; readonly fingerprint: string } | null;
+}
+
+/**
+ * Where to read from. A cursor without a resume token, as an older reader handed out, pages by
+ * offset alone, which only holds while every page before is full.
+ */
+function listPosition(cursor: ProviderListCursor | undefined): ListPosition {
+  const resume = RESUME.exec(cursor?.resumeAfter ?? "");
+  if (resume !== null) {
+    return {
+      page: Number(resume[1]),
+      skip: Number(resume[2]),
+      last: { page: Number(resume[3]), fingerprint: resume[4]! },
+    };
+  }
+  const delivered = cursor?.delivered ?? 0;
+  return { page: Math.floor(delivered / PAGE_SIZE) + 1, skip: delivered % PAGE_SIZE, last: null };
+}
+
 export function makeGitLabManagedMergeRequests({
   reads,
   bounds,
+  capabilities,
 }: GitLabManagedReadsOptions): PullRequestProviderApi {
   const call = boundedManagedReads(reads, bounds);
   const account = { account: bounds.account };
@@ -78,31 +124,13 @@ export function makeGitLabManagedMergeRequests({
     ).pipe(
       Effect.flatMap((value) =>
         viaGlabDecoder("gitlab::mr::view", value, decodeMergeRequestDetailJson).pipe(
-          Effect.map((detail) => withDetailedMergeability(detail, value)),
+          Effect.map((detail) => ({
+            ...withDetailedMergeability(detail, value),
+            changesCount: changesCountOf(value),
+          })),
         ),
       ),
     );
-
-  /** Every page up to the cap, and whether the cap left any unread. */
-  const allPages = Effect.fn("GitLabManagedMergeRequests.allPages")(function* <A>(
-    maxPages: number,
-    read: (
-      page: number,
-    ) => Effect.Effect<
-      { readonly rows: ReadonlyArray<A>; readonly next: number | null },
-      ManagedForgeReadError
-    >,
-  ) {
-    const rows: Array<A> = [];
-    let page: number | null = 1;
-    for (let count = 0; page !== null && count < maxPages; count++) {
-      const answer: { readonly rows: ReadonlyArray<A>; readonly next: number | null } =
-        yield* read(page);
-      rows.push(...answer.rows);
-      page = answer.next;
-    }
-    return { rows, truncated: page !== null };
-  });
 
   const paged = (input: MergeRequestTarget, page: number) => ({
     ...account,
@@ -113,28 +141,45 @@ export function makeGitLabManagedMergeRequests({
   });
 
   const discussions = (input: MergeRequestTarget) =>
-    allPages(MAX_DISCUSSION_PAGES, (page) =>
+    readPages(MAX_DISCUSSION_PAGES, (page) =>
       call("gitlab::mr::discussions", input, paged(input, page), DiscussionRows).pipe(
         Effect.map((answer) => ({
-          rows: answer.discussions,
+          value: answer.discussions,
+          ids: answer.discussions.map((discussion) => discussion.id),
           next: followingPage(answer.next_page, page, answer.discussions.length, PAGE_SIZE),
         })),
       ),
+    ).pipe(
+      Effect.map(({ pages, truncated }) => ({
+        rows: pages.flatMap((page) => page.value),
+        truncated,
+      })),
     );
 
   const commits = (input: MergeRequestTarget) =>
-    allPages(MAX_COMMIT_PAGES, (page) =>
+    readPages(MAX_COMMIT_PAGES, (page) =>
       call("gitlab::mr::commits", input, paged(input, page), CommitRows).pipe(
         Effect.map((answer) => ({
-          rows: answer.commits,
+          value: answer.commits,
+          ids: rowIds(answer.commits),
           next: followingPage(answer.next_page, page, answer.commits.length, PAGE_SIZE),
         })),
       ),
     ).pipe(
-      Effect.flatMap(({ rows, truncated }) =>
+      Effect.map(({ pages, truncated, repeated }) => ({
+        rows: pages.flatMap((page) => page.value),
+        truncated,
+        repeated,
+      })),
+      Effect.flatMap(({ rows, truncated, repeated }) =>
+        // Commits past the cap, or a page repeating the one before, would shorten the history,
+        // and nothing can say so: the activity fails instead.
         truncated
           ? Effect.fail(
-              new ManagedForgeReadError({ functionId: "gitlab::mr::commits", reason: "withheld" }),
+              new ManagedForgeReadError({
+                functionId: "gitlab::mr::commits",
+                reason: repeated ? "failed" : "withheld",
+              }),
             )
           : viaGlabDecoder("gitlab::mr::commits", rows, decodeCommitsJson).pipe(
               // The `glab` decoder skips a commit it cannot date or decode; a worker that sends
@@ -166,10 +211,7 @@ export function makeGitLabManagedMergeRequests({
 
     listChangeRequests: Effect.fn("GitLabManagedMergeRequests.listChangeRequests")(
       function* (input) {
-        // Offsets, as the `glab` reader pages: the worker filters by no timestamp.
-        const delivered = input.cursor?.delivered ?? 0;
-        const page = Math.floor(delivered / PAGE_SIZE) + 1;
-        const skip = delivered % PAGE_SIZE;
+        const { page, skip, last } = listPosition(input.cursor);
         const text = input.query?.trim() ?? "";
         const answer = yield* call(
           "gitlab::mr::list",
@@ -181,17 +223,18 @@ export function makeGitLabManagedMergeRequests({
             ...(input.involvement === "authored" ? { author: input.viewer } : {}),
             ...(input.involvement === "reviewing" ? { reviewer: input.viewer } : {}),
             ...(text.length === 0 ? {} : { search: text }),
+            ...(capabilities?.listOrder === true ? { order_by: "updated_at", sort: "desc" } : {}),
             page,
             per_page: PAGE_SIZE,
           },
           MergeRequestRows,
         );
-        const nextPage = followingPage(
-          answer.next_page,
-          page,
-          answer.merge_requests.length,
-          PAGE_SIZE,
-        );
+        const ids = rowIds(answer.merge_requests);
+        // Reading on within one page asks for the same page again; only a later page that
+        // answers with the same rows is a repeat, and paging stops there, marked truncated.
+        if (last !== null && last.page !== page && repeatsPage(ids, last.fingerprint)) {
+          return { items: [], truncated: true, cursorAdvance: 0, continues: false };
+        }
         const batch = yield* viaGlabDecoder(
           "gitlab::mr::list",
           answer.merge_requests,
@@ -202,24 +245,41 @@ export function makeGitLabManagedMergeRequests({
           return rawIndex < skip ? [] : [{ item, rawIndex }];
         });
         const kept = rows.slice(0, input.limit);
-        // Once no readable row is left on the page, the page is consumed whole, so unreadable
-        // rows at its end can neither stall paging nor hide the next page.
-        const consumedTo =
-          rows.length > kept.length ? kept[kept.length - 1]!.rawIndex + 1 : batch.rawCount;
-        const more = consumedTo < batch.rawCount || nextPage !== null;
+        // Readable rows left on this page are read on from where this slice ended. Once none are,
+        // the page is consumed whole, unreadable rows at its end included, and reading goes on
+        // at the page the worker names next, which need not follow on or come after a full page.
+        const rest = rows.length > kept.length;
+        const nextPage = followingPage(
+          answer.next_page,
+          page,
+          answer.merge_requests.length,
+          PAGE_SIZE,
+        );
+        const consumedTo = rest ? kept[kept.length - 1]!.rawIndex + 1 : batch.rawCount;
+        // A next page at or before this one would read the same rows again without end, so the
+        // listing ends here, marked truncated rather than complete.
+        const backwards = !rest && nextPage !== null && nextPage <= page;
+        const position = rest
+          ? { page, skip: consumedTo }
+          : nextPage === null || backwards
+            ? null
+            : { page: nextPage, skip: 0 };
+        const resumeAfter =
+          position === null
+            ? undefined
+            : `${position.page}.${position.skip}.${page}.${pageFingerprint(ids)}`;
+        // A position the token cannot hold would fall back to offsets, which stall on short
+        // pages, so the listing ends there instead, truncated.
+        const resumable = resumeAfter !== undefined && RESUME.test(resumeAfter);
         return {
           items: kept.map((row) =>
             withDetailedMergeability(row.item, answer.merge_requests[row.rawIndex]),
           ),
-          truncated: more,
-          // Malformed rows count too, so a skipped row cannot end paging early.
-          cursorAdvance: consumedTo - skip,
-          continues: more,
-          // A slice with no readable row still has a place to resume, which the service needs
-          // to page on past it.
-          ...(kept.length === 0 && more
-            ? { resumeAfter: String(delivered + consumedTo - skip) }
-            : {}),
+          truncated: position !== null || backwards,
+          // Rows consumed, malformed ones too; never negative where the page shrank since.
+          cursorAdvance: Math.max(0, consumedTo - skip),
+          continues: resumable,
+          ...(resumable ? { resumeAfter } : {}),
         };
       },
       Effect.mapError(fail("listChangeRequests")),
@@ -227,7 +287,7 @@ export function makeGitLabManagedMergeRequests({
 
     getChangeRequest: (input) =>
       mergeRequest(input).pipe(
-        Effect.map((detail) => ({
+        Effect.map(({ changesCount: _, ...detail }) => ({
           ...detail,
           mergeCapabilities: { merge: false, squash: false, rebase: false },
           viewerPermissions: MANAGED_PULL_REQUEST_PERMISSIONS,
@@ -252,6 +312,8 @@ export function makeGitLabManagedMergeRequests({
           author: detail.author,
           mergeability: detail.mergeability,
           ...(detail.headSha === undefined ? {} : { headSha: detail.headSha }),
+          // Absent rather than zero where the worker sent no count.
+          ...(detail.changesCount === undefined ? {} : { changedFiles: detail.changesCount }),
         })),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
@@ -310,25 +372,34 @@ export function makeGitLabManagedMergeRequests({
       if (input.commit !== undefined || input.path !== undefined) {
         return Effect.fail(refused("getDiff", "iii reads only the whole merge request's diff."));
       }
-      const page = parsePage(input.cursor);
-      if (page === null) return Effect.fail(refused("getDiff", "Unknown cursor."));
+      const cursor = parsePageCursor(input.cursor);
+      if (cursor === null) return Effect.fail(refused("getDiff", "Unknown cursor."));
+      const page = cursor.page;
       return call(
         "gitlab::mr::diff",
         input,
         { ...account, project: input.repository, iid: input.number, page, per_page: PAGE_SIZE },
         DiffRows,
       ).pipe(
-        Effect.flatMap(({ diffs, next_page }) =>
-          viaGlabDecoder("gitlab::mr::diff", diffs, decodeMergeRequestDiffsJson).pipe(
+        Effect.flatMap(({ diffs, next_page }) => {
+          const ids = diffs.map((diff) => JSON.stringify(pathsOf(diff)));
+          // A later page with the same files would show them twice; it ends the diff, truncated.
+          if (repeatsPage(ids, cursor.previous)) {
+            return Effect.succeed({ patch: "", truncated: true, nextCursor: null });
+          }
+          const next = followingPage(next_page, page, diffs.length, PAGE_SIZE);
+          return viaGlabDecoder("gitlab::mr::diff", diffs, decodeMergeRequestDiffsJson).pipe(
             Effect.map((patch) => ({
               patch: patch.patch,
               // A file GitLab sent without its diff is missing content, not an unchanged file.
               truncated:
-                patch.truncated || patch.withheldPaths.length > 0 || mayHaveWithheldDiff(diffs),
-              nextCursor: toCursor(followingPage(next_page, page, diffs.length, PAGE_SIZE)),
+                patch.truncated ||
+                patch.withheldPaths.length > 0 ||
+                mayHaveWithheldDiff(diffs, capabilities?.diffFlags === true),
+              nextCursor: next === null ? null : encodePageCursor("", next, ids),
             })),
-          ),
-        ),
+          );
+        }),
         Effect.mapError(fail("getDiff")),
       );
     },

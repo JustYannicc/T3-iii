@@ -13,9 +13,23 @@ import {
   type ManagedForgeReads,
 } from "@t3tools/source-control-core/server/managedForgeReads";
 
+/**
+ * What the connected worker's registered schema offers beyond the oldest contract these readers
+ * know. Whatever connects to iii reads it there; absent or false keeps the older behavior.
+ */
+export interface GitLabWorkerCapabilities {
+  /** `issue::notes` takes `sort` and `activity_filter`. */
+  readonly noteOrder?: boolean;
+  /** `issue::list` and `mr::list` take `order_by` and `sort`. */
+  readonly listOrder?: boolean;
+  /** `mr::diff` items carry `collapsed` beside `too_large`, null where GitLab sent neither. */
+  readonly diffFlags?: boolean;
+}
+
 export interface GitLabManagedReadsOptions {
   readonly reads: ManagedForgeReads;
   readonly bounds: ManagedForgeBounds;
+  readonly capabilities?: GitLabWorkerCapabilities;
 }
 
 /**
@@ -50,6 +64,12 @@ export const DiscussionRows = Schema.Struct({
 const MergeStatus = Schema.Struct({
   detailed_merge_status: Schema.optional(Schema.String),
 });
+const ChangesCount = Schema.Struct({
+  changes_count: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const decodeChangesCount = Schema.decodeUnknownOption(ChangesCount);
+const RowId = Schema.Struct({ id: Schema.optional(Schema.Union([Schema.String, Schema.Number])) });
+const decodeRowId = Schema.decodeUnknownOption(RowId);
 
 /**
  * The worker's note `position` drops GitLab's `position_type`, which the `glab` decoder places a
@@ -83,39 +103,29 @@ export function viaGlabDecoder<A>(
       );
 }
 
-/** A page cursor these readers handed out, or null for anything they could not have. */
-export function parsePage(cursor: string | undefined): number | null {
-  if (cursor === undefined) return 1;
-  return /^[1-9]\d{0,6}$/.test(cursor) ? Number(cursor) : null;
-}
-
 export function parseIid(key: string): number | null {
   return /^[1-9]\d{0,9}$/.test(key) ? Number(key) : null;
 }
 
-/** The worker's `next_page`, or, where it sent none, the next page only after a full one. */
-export function followingPage(
-  nextPage: number | null | undefined,
-  page: number,
-  rowCount: number,
-  perPage: number,
-): number | null {
-  if (nextPage !== undefined) return nextPage;
-  return rowCount >= perPage ? page + 1 : null;
-}
-
-export function toCursor(page: number | null): string | null {
-  return page === null ? null : String(page);
-}
-
-const isEmptyDiff = Schema.is(Schema.Struct({ diff: Schema.Literal("") }));
+const DiffFlags = Schema.Struct({
+  diff: Schema.String,
+  collapsed: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  too_large: Schema.optional(Schema.NullOr(Schema.Boolean)),
+});
+const isDiffFlags = Schema.is(DiffFlags);
 
 /**
- * Whether a file may have been sent without its diff. The worker drops `collapsed`, so any empty
- * diff, even on an added or renamed file, cannot be told from one GitLab held back.
+ * Whether a file's diff may be missing content. A true `collapsed` or `too_large` says so even of
+ * a diff with lines in it. An empty diff is only complete when the worker can send `collapsed`
+ * and both flags say false; otherwise it cannot be told from one GitLab held back.
  */
-export function mayHaveWithheldDiff(diffs: ReadonlyArray<unknown>): boolean {
-  return diffs.some(isEmptyDiff);
+export function mayHaveWithheldDiff(diffs: ReadonlyArray<unknown>, flagsKnown: boolean): boolean {
+  return diffs.some((diff) => {
+    if (!isDiffFlags(diff)) return true;
+    if (diff.collapsed === true || diff.too_large === true) return true;
+    if (diff.diff !== "") return false;
+    return !flagsKnown || diff.collapsed == null || diff.too_large == null;
+  });
 }
 
 const decodeMergeStatus = Schema.decodeUnknownOption(MergeStatus);
@@ -132,4 +142,19 @@ export function withDetailedMergeability<
   return status?.trim().toLowerCase() === "mergeable"
     ? { ...item, mergeability: "mergeable" }
     : item;
+}
+
+/**
+ * A merge request's changed-file count where the worker sent one, as the `glab` decoder reads it:
+ * GitLab's capped "1000+" counts as 1000. Undefined where the worker sent none.
+ */
+export function changesCountOf(raw: unknown): number | undefined {
+  const count = Option.getOrUndefined(decodeChangesCount(raw))?.changes_count;
+  const parsed = Number.parseInt(count?.trim() ?? "", 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+/** Each row's own `id`, or the whole row where it has none, in the order sent. */
+export function rowIds(rows: ReadonlyArray<unknown>): ReadonlyArray<string | number> {
+  return rows.map((row) => Option.getOrUndefined(decodeRowId(row))?.id ?? JSON.stringify(row));
 }

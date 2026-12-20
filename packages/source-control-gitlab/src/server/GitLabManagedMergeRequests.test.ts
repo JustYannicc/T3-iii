@@ -5,6 +5,7 @@ import {
   readError,
 } from "@t3tools/source-control-testing/fakeManagedForgeReads";
 
+import type { GitLabWorkerCapabilities } from "./gitLabManagedJson.ts";
 import { makeGitLabManagedMergeRequests } from "./GitLabManagedMergeRequests.ts";
 
 const HOST = "gitlab.example.test";
@@ -34,13 +35,17 @@ const MERGE_REQUEST = {
   web_url: `https://${HOST}/${PROJECT}/-/merge_requests/12`,
 };
 
-function mergeRequests(answers: Parameters<typeof fakeManagedForgeReads>[0]) {
+function mergeRequests(
+  answers: Parameters<typeof fakeManagedForgeReads>[0],
+  capabilities?: GitLabWorkerCapabilities,
+) {
   const fake = fakeManagedForgeReads(answers);
   return {
     calls: fake.calls,
     provider: makeGitLabManagedMergeRequests({
       reads: fake.reads,
       bounds: { host: HOST, account: "work", repositories: [PROJECT] },
+      ...(capabilities === undefined ? {} : { capabilities }),
     }),
   };
 }
@@ -221,7 +226,7 @@ describe("GitLabManagedMergeRequests", () => {
 
       const slice = yield* provider.getDiff({ ...target, number: 12 });
 
-      expect(slice).toMatchObject({ truncated: false, nextCursor: "2" });
+      expect(slice).toMatchObject({ truncated: false, nextCursor: expect.stringMatching(/^2\./) });
     }),
   );
 
@@ -331,7 +336,7 @@ describe("GitLabManagedMergeRequests", () => {
         items: [],
         cursorAdvance: 100,
         continues: true,
-        resumeAfter: "100",
+        resumeAfter: expect.stringMatching(/^2\.0\.1\./),
       });
     }),
   );
@@ -411,6 +416,362 @@ describe("GitLabManagedMergeRequests", () => {
         const activity = yield* activityWith([[]]);
 
         expect(activity.commits).toEqual([]);
+      }),
+    );
+  });
+  describe("with a newer worker", () => {
+    const listing = {
+      ...target,
+      state: "open",
+      involvement: "all",
+      viewer: "ada",
+      limit: 30,
+    } as const;
+    const fullPage = Array.from({ length: 100 }, (_, index) => ({
+      ...MERGE_REQUEST,
+      id: 4000 + index,
+      iid: 400 + index,
+    }));
+
+    it.effect("orders the listing by update only where the worker can", () =>
+      Effect.gen(function* () {
+        const answers = { "gitlab::mr::list": () => ({ merge_requests: [MERGE_REQUEST] }) };
+        const ordered = mergeRequests(answers, { listOrder: true });
+        const unordered = mergeRequests(answers);
+
+        yield* ordered.provider.listChangeRequests(listing);
+        yield* unordered.provider.listChangeRequests(listing);
+
+        expect(ordered.calls[0]?.input).toMatchObject({ order_by: "updated_at", sort: "desc" });
+        expect(unordered.calls[0]?.input).not.toHaveProperty("order_by");
+      }),
+    );
+
+    it.effect("stops a listing, truncated, at a later page that repeats the one before", () =>
+      Effect.gen(function* () {
+        const { provider } = mergeRequests({
+          "gitlab::mr::list": () => ({ merge_requests: fullPage, next_page: 2 }),
+        });
+
+        // Reading on within page 1 asks for it again, which is no repeat.
+        const first = yield* provider.listChangeRequests({ ...listing, limit: 60 });
+        const within = yield* provider.listChangeRequests({
+          ...listing,
+          limit: 60,
+          cursor: {
+            updatedBefore: MERGE_REQUEST.updated_at,
+            delivered: 60,
+            resumeAfter: first.resumeAfter,
+          },
+        });
+        const repeated = yield* provider.listChangeRequests({
+          ...listing,
+          cursor: {
+            updatedBefore: MERGE_REQUEST.updated_at,
+            delivered: 100,
+            resumeAfter: within.resumeAfter,
+          },
+        });
+
+        expect(within.items).toHaveLength(40);
+        expect(repeated).toMatchObject({ items: [], truncated: true, continues: false });
+      }),
+    );
+
+    it.effect(
+      "reads changed-file counts, including a capped one, and leaves out a missing one",
+      () =>
+        Effect.gen(function* () {
+          const counts: Array<string | undefined> = ["12", "1000+", undefined];
+          const read = (changes_count: string | undefined) =>
+            mergeRequests({
+              "gitlab::mr::view": () => ({
+                ...MERGE_REQUEST,
+                ...(changes_count === undefined ? {} : { changes_count }),
+              }),
+            }).provider;
+
+          const details = yield* Effect.forEach(counts, (count) =>
+            read(count).getChangeRequest({ ...target, number: 12 }),
+          );
+          const summaries = yield* Effect.forEach(counts, (count) =>
+            read(count).getChangeRequestSummary!({ ...target, number: 12 }),
+          );
+
+          expect(details.map((detail) => detail.changedFiles)).toEqual([12, 1000, 0]);
+          expect(summaries.map((summary) => summary.changedFiles)).toEqual([12, 1000, undefined]);
+        }),
+    );
+
+    describe("diff flags", () => {
+      const file = {
+        deleted_file: false,
+        new_file: false,
+        renamed_file: false,
+        new_path: "run.sh",
+        old_path: "run.sh",
+      };
+      const slice = (
+        diffs: ReadonlyArray<Record<string, unknown>>,
+        capabilities?: GitLabWorkerCapabilities,
+      ) =>
+        mergeRequests(
+          { "gitlab::mr::diff": () => ({ diffs, next_page: null }) },
+          capabilities,
+        ).provider.getDiff({ ...target, number: 12 });
+      const flags = { diffFlags: true };
+
+      it.effect("trusts an empty diff only when both flags say false", () =>
+        Effect.gen(function* () {
+          const modeOnly = {
+            ...file,
+            diff: "",
+            a_mode: "100644",
+            b_mode: "100755",
+            collapsed: false,
+            too_large: false,
+          };
+
+          const known = yield* slice([modeOnly], flags);
+          const unknown = yield* slice([{ ...modeOnly, collapsed: null }], flags);
+          const olderWorker = yield* slice([modeOnly]);
+
+          expect(known.truncated).toBe(false);
+          expect(known.patch).toContain("old mode 100644");
+          expect(known.patch).toContain("new mode 100755");
+          expect(unknown.truncated).toBe(true);
+          expect(olderWorker.truncated).toBe(true);
+        }),
+      );
+
+      it.effect("never trusts a diff GitLab flagged, even one with lines in it", () =>
+        Effect.gen(function* () {
+          const partial = { ...file, diff: "@@ -1 +1 @@\n-a\n+b\n", too_large: false };
+
+          const collapsed = yield* slice([{ ...partial, collapsed: true }], flags);
+          const tooLarge = yield* slice([{ ...partial, collapsed: false, too_large: true }], flags);
+
+          expect([collapsed.truncated, tooLarge.truncated]).toEqual([true, true]);
+        }),
+      );
+    });
+
+    it.effect("ends a diff, truncated, at a later page that repeats the one before", () =>
+      Effect.gen(function* () {
+        const diffs = Array.from({ length: 10 }, (_, index) => ({
+          deleted_file: false,
+          new_file: false,
+          renamed_file: false,
+          diff: "@@ -1 +1 @@\n-a\n+b\n",
+          new_path: `f${index}`,
+          old_path: `f${index}`,
+        }));
+        const { provider } = mergeRequests({
+          "gitlab::mr::diff": () => ({ diffs, next_page: 2 }),
+        });
+
+        const first = yield* provider.getDiff({ ...target, number: 12 });
+        const second = yield* provider.getDiff({
+          ...target,
+          number: 12,
+          cursor: first.nextCursor!,
+        });
+
+        expect(second).toEqual({ patch: "", truncated: true, nextCursor: null });
+      }),
+    );
+
+    it.effect("marks threads truncated, and fails commits, when a page repeats", () =>
+      Effect.gen(function* () {
+        const discussion = (id: number) => ({ id: `d${id}`, individual_note: false, notes: [] });
+        const sameDiscussions = Array.from({ length: 100 }, (_, index) => discussion(index));
+        const threads = yield* mergeRequests({
+          "gitlab::mr::commits": () => ({ commits: [], next_page: null }),
+          "gitlab::mr::discussions": () => ({ discussions: sameDiscussions, next_page: 2 }),
+        }).provider.getChangeRequestActivity({ ...target, number: 12 });
+
+        const sameCommits = Array.from({ length: 100 }, (_, index) => ({
+          author_name: "Ada",
+          committed_date: MERGE_REQUEST.updated_at,
+          id: `c${index}`,
+          short_id: `c${index}`,
+          title: "Commit",
+        }));
+        const commits = yield* mergeRequests({
+          "gitlab::mr::commits": () => ({ commits: sameCommits, next_page: 2 }),
+          "gitlab::mr::discussions": () => ({ discussions: [], next_page: null }),
+        })
+          .provider.getChangeRequestActivity({ ...target, number: 12 })
+          .pipe(Effect.flip);
+
+        expect(threads).toMatchObject({ commentsTruncated: true, reviewThreadsTruncated: true });
+        expect(commits.reason).toBe("failed");
+      }),
+    );
+  });
+
+  it.effect("still catches a short fixed-size page repeated with a next page", () =>
+    Effect.gen(function* () {
+      const few = Array.from({ length: 5 }, (_, index) => ({
+        id: `d${index}`,
+        individual_note: false,
+        notes: [],
+      }));
+      const activity = yield* mergeRequests({
+        "gitlab::mr::commits": () => ({ commits: [], next_page: null }),
+        "gitlab::mr::discussions": (input) => ({
+          discussions: few,
+          next_page: Number(input.page) + 1,
+        }),
+      }).provider.getChangeRequestActivity({ ...target, number: 12 });
+
+      expect(activity.reviewThreadsTruncated).toBe(true);
+    }),
+  );
+
+  describe("listing continuation", () => {
+    const row = (iid: number) => ({ ...MERGE_REQUEST, id: 9000 + iid, iid });
+    const rowsFrom = (first: number, count: number) =>
+      Array.from({ length: count }, (_, index) => row(first + index));
+    type Pages = Record<
+      number,
+      { readonly rows: ReadonlyArray<unknown>; readonly next: number | null }
+    >;
+
+    /** Reads a listing to its end the way the service does: delivered plus cursorAdvance, and resumeAfter. */
+    const walk = (pages: Pages, limit: number) =>
+      Effect.gen(function* () {
+        const { provider, calls } = mergeRequests({
+          "gitlab::mr::list": (input) => {
+            const page = pages[Number(input.page)] ?? { rows: [], next: null };
+            return { merge_requests: page.rows, next_page: page.next };
+          },
+        });
+        const seen: Array<number> = [];
+        let delivered = 0;
+        let resumeAfter: string | undefined;
+        let last: { readonly truncated: boolean; readonly continues: boolean } | undefined;
+        for (let step = 0; step < 12; step++) {
+          const slice = yield* provider.listChangeRequests({
+            ...target,
+            state: "open",
+            involvement: "all",
+            viewer: "ada",
+            limit,
+            ...(step === 0
+              ? {}
+              : {
+                  cursor: {
+                    updatedBefore: MERGE_REQUEST.updated_at,
+                    delivered,
+                    ...(resumeAfter === undefined ? {} : { resumeAfter }),
+                  },
+                }),
+          });
+          seen.push(...slice.items.map((item) => item.number));
+          expect(slice.cursorAdvance ?? 0).toBeGreaterThanOrEqual(0);
+          delivered += slice.cursorAdvance ?? slice.items.length;
+          resumeAfter = slice.resumeAfter;
+          last = slice;
+          if (!slice.continues) break;
+        }
+        return { seen, asked: calls.map((call) => Number(call.input.page)), last };
+      });
+
+    it.effect("reads on past a short or empty page to the page the worker names", () =>
+      Effect.gen(function* () {
+        const short = yield* walk(
+          { 1: { rows: rowsFrom(1, 2), next: 2 }, 2: { rows: rowsFrom(3, 1), next: null } },
+          100,
+        );
+        const empty = yield* walk(
+          { 1: { rows: [], next: 2 }, 2: { rows: rowsFrom(3, 1), next: null } },
+          100,
+        );
+
+        expect(short).toMatchObject({ seen: [1, 2, 3], asked: [1, 2], last: { continues: false } });
+        expect(empty).toMatchObject({ seen: [3], asked: [1, 2], last: { continues: false } });
+      }),
+    );
+
+    it.effect("follows a next page that skips ahead", () =>
+      Effect.gen(function* () {
+        const result = yield* walk(
+          { 1: { rows: rowsFrom(1, 100), next: 5 }, 5: { rows: rowsFrom(501, 2), next: null } },
+          100,
+        );
+
+        expect(result.asked).toEqual([1, 5]);
+        expect(result.seen).toEqual([...rowsFrom(1, 100), ...rowsFrom(501, 2)].map((r) => r.iid));
+      }),
+    );
+
+    it.effect("reads one page across several slices without repeating or skipping a row", () =>
+      Effect.gen(function* () {
+        const result = yield* walk(
+          { 1: { rows: rowsFrom(1, 100), next: 2 }, 2: { rows: rowsFrom(101, 5), next: null } },
+          30,
+        );
+
+        expect(result.asked).toEqual([1, 1, 1, 1, 2]);
+        expect(result.seen).toEqual(rowsFrom(1, 105).map((r) => r.iid));
+      }),
+    );
+
+    it.effect("moves on, never backwards, when the page shrank since the last slice", () =>
+      Effect.gen(function* () {
+        const { provider } = mergeRequests({
+          "gitlab::mr::list": () => ({ merge_requests: rowsFrom(1, 40), next_page: 2 }),
+        });
+
+        const slice = yield* provider.listChangeRequests({
+          ...target,
+          state: "open",
+          involvement: "all",
+          viewer: "ada",
+          limit: 30,
+          cursor: {
+            updatedBefore: MERGE_REQUEST.updated_at,
+            delivered: 60,
+            resumeAfter: "1.60.1.00000000",
+          },
+        });
+
+        expect(slice).toMatchObject({ items: [], cursorAdvance: 0, continues: true });
+        expect(slice.resumeAfter).toMatch(/^2\.0\.1\./);
+      }),
+    );
+
+    it.effect("stops, truncated, at a page that repeats the one before or points back", () =>
+      Effect.gen(function* () {
+        const repeated = yield* walk(
+          { 1: { rows: rowsFrom(1, 100), next: 2 }, 2: { rows: rowsFrom(1, 100), next: 3 } },
+          100,
+        );
+        const backwards = yield* walk({ 1: { rows: rowsFrom(1, 3), next: 1 } }, 100);
+
+        expect(repeated).toMatchObject({
+          seen: rowsFrom(1, 100).map((r) => r.iid),
+          asked: [1, 2],
+          last: { truncated: true, continues: false },
+        });
+        expect(backwards).toMatchObject({
+          seen: [1, 2, 3],
+          asked: [1],
+          last: { truncated: true, continues: false },
+        });
+      }),
+    );
+
+    it.effect("ends, truncated, where the next position does not fit the resume token", () =>
+      Effect.gen(function* () {
+        const result = yield* walk({ 1: { rows: rowsFrom(1, 40), next: 10_000_000 } }, 100);
+
+        expect(result).toMatchObject({
+          seen: rowsFrom(1, 40).map((r) => r.iid),
+          asked: [1],
+          last: { truncated: true, continues: false },
+        });
       }),
     );
   });

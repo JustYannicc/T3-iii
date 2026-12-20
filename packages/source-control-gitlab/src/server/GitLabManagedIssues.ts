@@ -4,7 +4,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { IssueTrackerKind, type IssueComment } from "@t3tools/contracts";
+import { IssueTrackerKind } from "@t3tools/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerApi,
@@ -26,33 +26,50 @@ import {
 } from "./gitLabIssueJson.ts";
 import {
   IssueRows,
-  followingPage,
-  toCursor,
   NoteRows,
   parseIid,
-  parsePage,
   viaGlabDecoder,
   Viewer,
   type GitLabManagedReadsOptions,
 } from "./gitLabManagedJson.ts";
+import {
+  encodePageCursor,
+  followingPage,
+  pageFingerprint,
+  parsePageCursor,
+  readPages,
+  repeatsPage,
+} from "./gitLabManagedPaging.ts";
 
 const TRACKER = IssueTrackerKind.make("gitlab");
 
-/** Note pages walked to reach an issue's newest comments. */
+/** Note pages walked to reach an issue's newest comments where the worker takes no order. */
 const MAX_NOTE_PAGES = 20;
+/**
+ * Rows a caller-sized listing page needs before matching the one before counts as a repeat: a
+ * server ignoring `page` repeats a whole page, while one or two rows can move between reads.
+ */
+const SHIFT_TOLERANT_ROWS = 10;
+/** Marks a comments cursor for newest-first pages, so one from the other order is refused. */
+const NEWEST_FIRST = "n";
 
 export function makeGitLabManagedIssues({
   reads,
   bounds,
+  capabilities,
 }: GitLabManagedReadsOptions): IssueTrackerApi {
   const call = boundedManagedReads(reads, bounds);
   const account = { account: bounds.account };
+  const newestFirst = capabilities?.noteOrder === true;
 
   const fail = (operation: string) => (error: ManagedForgeReadError) =>
     toIssueTrackerError(TRACKER, operation, error);
   const refused = (operation: string, reason: "not-found" | "failed", detail: string) =>
     new IssueTrackerError({ tracker: TRACKER, operation, reason, detail });
+  const repeated = (operation: string) =>
+    refused(operation, "failed", "iii answered a later page with the same rows as the one before.");
 
+  /** One page of notes; newest first and comments only where the worker can order them. */
   const notesPage = (input: {
     readonly host: string;
     readonly scope: string;
@@ -62,13 +79,25 @@ export function makeGitLabManagedIssues({
     call(
       "gitlab::issue::notes",
       { host: input.host, repository: input.scope },
-      { ...account, project: input.scope, iid: input.iid, page: input.page, per_page: PAGE_SIZE },
+      {
+        ...account,
+        project: input.scope,
+        iid: input.iid,
+        page: input.page,
+        per_page: PAGE_SIZE,
+        ...(newestFirst ? { sort: "desc", activity_filter: "only_comments" } : {}),
+      },
       NoteRows,
     ).pipe(
       Effect.flatMap(({ notes, next_page }) =>
         viaGlabDecoder("gitlab::issue::notes", notes, decodeIssueNotesJson).pipe(
           Effect.map((decoded) => ({
-            comments: decoded.comments,
+            // Shown oldest first, so a newest-first page reads in order.
+            comments: newestFirst ? decoded.comments.toReversed() : decoded.comments,
+            ids: [
+              ...decoded.comments.map((comment) => comment.id),
+              ...decoded.events.map((event) => event.id),
+            ],
             next: followingPage(next_page, input.page, decoded.rawCount, PAGE_SIZE),
           })),
         ),
@@ -76,40 +105,45 @@ export function makeGitLabManagedIssues({
     );
 
   /**
-   * The newest comments, oldest of them first, and the page to read back from. The worker pages
-   * notes oldest first with system notes among them and takes no order, so the latest comments
-   * are on its last page: it is walked to, and a conversation longer than the walk is null
-   * rather than shown from the wrong end.
+   * The newest comments, oldest of them first, and the cursor to read back from; null when they
+   * cannot be reached. A worker that orders notes puts them on its first page. One that cannot
+   * pages oldest first with system notes among them, so its last page is walked to, and a
+   * conversation longer than the walk is null rather than shown from the wrong end.
    */
   const latestComments = Effect.fn("GitLabManagedIssues.latestComments")(function* (input: {
     readonly host: string;
     readonly scope: string;
     readonly iid: number;
   }) {
-    const pages: Array<{ readonly page: number; readonly comments: ReadonlyArray<IssueComment> }> =
-      [];
-    let page: number | null = 1;
-    for (let count = 0; page !== null && count < MAX_NOTE_PAGES; count++) {
-      const answer: {
-        readonly comments: ReadonlyArray<IssueComment>;
-        readonly next: number | null;
-      } = yield* notesPage({ ...input, page });
-      pages.push({ page, comments: answer.comments });
-      page = answer.next;
+    if (newestFirst) {
+      const first = yield* notesPage({ ...input, page: 1 });
+      return {
+        comments: first.comments,
+        nextCursor:
+          first.next === null ? null : encodePageCursor(NEWEST_FIRST, first.next, first.ids),
+      };
     }
-    if (page !== null) return null;
+    const walk = yield* readPages(MAX_NOTE_PAGES, (page) =>
+      notesPage({ ...input, page }).pipe(Effect.map((answer) => ({ ...answer, value: answer }))),
+    );
+    if (walk.truncated) return null;
+    const pages = walk.pages;
     // The newest pages, enough of them to fill one page of comments.
     const shown: Array<(typeof pages)[number]> = [];
     let count = 0;
     let index = pages.length - 1;
     for (; index >= 0 && count < PAGE_SIZE; index--) {
       shown.push(pages[index]!);
-      count += pages[index]!.comments.length;
+      count += pages[index]!.value.comments.length;
     }
-    const comments = shown.toReversed().flatMap((shownPage) => shownPage.comments);
+    const comments = shown.toReversed().flatMap((shownPage) => shownPage.value.comments);
     // Every page was read, so the cursor can skip older pages that hold only system notes.
-    while (index >= 0 && pages[index]!.comments.length === 0) index--;
-    return { comments, nextCursor: index >= 0 ? String(pages[index]!.page) : null };
+    while (index >= 0 && pages[index]!.value.comments.length === 0) index--;
+    return {
+      comments,
+      nextCursor:
+        index >= 0 ? encodePageCursor("", pages[index]!.page, pages[index + 1]!.ids) : null,
+    };
   });
 
   return {
@@ -123,8 +157,9 @@ export function makeGitLabManagedIssues({
       ),
 
     listIssues: Effect.fn("GitLabManagedIssues.listIssues")(function* (input) {
-      const page = parsePage(input.cursor);
-      if (page === null) return yield* refused("listIssues", "not-found", "Unknown cursor.");
+      const cursor = parsePageCursor(input.cursor);
+      if (cursor === null) return yield* refused("listIssues", "not-found", "Unknown cursor.");
+      const page = cursor.page;
       if (input.involvement === "mentioned") {
         return yield* refused(
           "listIssues",
@@ -155,6 +190,9 @@ export function makeGitLabManagedIssues({
           ...(input.labels === undefined || input.labels.length === 0
             ? {}
             : { labels: input.labels }),
+          ...(capabilities?.listOrder === true
+            ? { order_by: input.sort === "created" ? "created_at" : "updated_at", sort: "desc" }
+            : {}),
           page,
           per_page: perPage,
         },
@@ -167,6 +205,11 @@ export function makeGitLabManagedIssues({
         ),
         Effect.mapError(fail("listIssues")),
       );
+      const ids = list.items.map((issue) => issue.key);
+      if (repeatsPage(ids, cursor.previous, SHIFT_TOLERANT_ROWS)) {
+        return yield* repeated("listIssues");
+      }
+      const next = followingPage(list.next_page, page, list.rawCount, perPage);
       return {
         items:
           alsoAssignedTo === null
@@ -174,7 +217,7 @@ export function makeGitLabManagedIssues({
             : list.items.filter((issue) =>
                 issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo),
               ),
-        nextCursor: toCursor(followingPage(list.next_page, page, list.rawCount, perPage)),
+        nextCursor: next === null ? null : encodePageCursor("", next, ids),
       };
     }),
 
@@ -222,24 +265,39 @@ export function makeGitLabManagedIssues({
     getComments: Effect.fn("GitLabManagedIssues.getComments")(
       function* (input) {
         const iid = parseIid(input.key);
-        const start = parsePage(input.cursor);
-        if (iid === null || start === null) {
+        const cursor = parsePageCursor(input.cursor, newestFirst ? NEWEST_FIRST : "");
+        if (iid === null || cursor === null) {
           return yield* refused("getComments", "not-found", "Unknown cursor.");
         }
-        // Paging back from the newest, past pages that hold only system notes.
-        let page = start;
-        for (let count = 0; count < MAX_NOTE_PAGES; count++, page--) {
-          const { comments } = yield* notesPage({
-            host: input.host,
-            scope: input.scope,
-            iid,
-            page,
-          });
-          if (comments.length > 0 || page === 1) {
-            return { comments, nextCursor: page > 1 ? String(page - 1) : null };
-          }
+        const target = { host: input.host, scope: input.scope, iid };
+        if (newestFirst) {
+          // Each later page is older; a page that repeats the one before would shorten history.
+          const answer = yield* notesPage({ ...target, page: cursor.page });
+          if (repeatsPage(answer.ids, cursor.previous)) return yield* repeated("getComments");
+          return {
+            comments: answer.comments,
+            nextCursor:
+              answer.next === null ? null : encodePageCursor(NEWEST_FIRST, answer.next, answer.ids),
+          };
         }
-        return { comments: [], nextCursor: String(page) };
+        // Paging back from the newest, past pages that hold only system notes.
+        let page = cursor.page;
+        let previous = cursor.previous;
+        let lastIds: ReadonlyArray<string> = [];
+        for (let count = 0; count < MAX_NOTE_PAGES; count++, page--) {
+          const answer = yield* notesPage({ ...target, page });
+          if (repeatsPage(answer.ids, previous)) return yield* repeated("getComments");
+          if (answer.comments.length > 0 || page === 1) {
+            return {
+              comments: answer.comments,
+              nextCursor: page > 1 ? encodePageCursor("", page - 1, answer.ids) : null,
+            };
+          }
+          previous = pageFingerprint(answer.ids);
+          lastIds = answer.ids;
+        }
+        // The walk's own cap: hand back where it stopped rather than read on.
+        return { comments: [], nextCursor: encodePageCursor("", page, lastIds) };
       },
       Effect.mapError((error) =>
         error._tag === "ManagedForgeReadError" ? fail("getComments")(error) : error,

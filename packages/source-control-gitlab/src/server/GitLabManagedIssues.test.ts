@@ -5,6 +5,7 @@ import {
   readError,
 } from "@t3tools/source-control-testing/fakeManagedForgeReads";
 
+import type { GitLabWorkerCapabilities } from "./gitLabManagedJson.ts";
 import { makeGitLabManagedIssues } from "./GitLabManagedIssues.ts";
 
 const HOST = "gitlab.example.test";
@@ -29,13 +30,17 @@ const ISSUE = {
   web_url: `https://${HOST}/${PROJECT}/-/issues/7`,
 };
 
-function issues(answers: Parameters<typeof fakeManagedForgeReads>[0]) {
+function issues(
+  answers: Parameters<typeof fakeManagedForgeReads>[0],
+  capabilities?: GitLabWorkerCapabilities,
+) {
   const fake = fakeManagedForgeReads(answers);
   return {
     calls: fake.calls,
     tracker: makeGitLabManagedIssues({
       reads: fake.reads,
       bounds: { host: HOST, account: "work", repositories: [PROJECT] },
+      ...(capabilities === undefined ? {} : { capabilities }),
     }),
   };
 }
@@ -194,9 +199,13 @@ describe("GitLabManagedIssues", () => {
       expect(detail.comments.map((c) => c.id)).toEqual(
         Array.from({ length: 101 }, (_, index) => String(101 + index)),
       );
-      expect(detail.commentsCursor).toBe("1");
+      expect(detail.commentsCursor).toMatch(/^1\./);
 
-      const older = yield* tracker.getComments({ ...target, key: "7", cursor: "1" });
+      const older = yield* tracker.getComments({
+        ...target,
+        key: "7",
+        cursor: detail.commentsCursor!,
+      });
       expect(older.comments.map((c) => c.id)).toEqual(
         Array.from({ length: 100 }, (_, index) => String(index + 1)),
       );
@@ -218,6 +227,162 @@ describe("GitLabManagedIssues", () => {
         commentsCursor: null,
         commentsUnavailable: true,
       });
+    }),
+  );
+  describe("with a worker that orders notes", () => {
+    const note = (id: number) => ({
+      author: USER,
+      body: `Comment ${id}`,
+      created_at: `2026-11-0${Math.floor(id / 100) + 1}T00:00:${String(id % 60).padStart(2, "0")}Z`,
+      id,
+      system: false,
+    });
+    // 150 comments, served newest first in pages of 100 as `sort: "desc"` asks.
+    const newestFirst = Array.from({ length: 150 }, (_, index) => note(150 - index));
+    const pageOf = (input: Readonly<Record<string, unknown>>) => {
+      const page = Number(input.page);
+      return {
+        notes: newestFirst.slice((page - 1) * 100, page * 100),
+        next_page: page * 100 < newestFirst.length ? page + 1 : null,
+      };
+    };
+    const ids = (comments: ReadonlyArray<{ readonly id: string }>) =>
+      comments.map((comment) => Number(comment.id));
+
+    it.effect("opens on the newest comments in order and pages back through older ones", () =>
+      Effect.gen(function* () {
+        const { tracker, calls } = issues(
+          { "gitlab::issue::view": () => ISSUE, "gitlab::issue::notes": pageOf },
+          { noteOrder: true },
+        );
+
+        const detail = yield* tracker.getIssue({ ...target, key: "7" });
+        const older = yield* tracker.getComments({
+          ...target,
+          key: "7",
+          cursor: detail.commentsCursor!,
+        });
+
+        expect(ids(detail.comments)).toEqual(Array.from({ length: 100 }, (_, i) => 51 + i));
+        expect(ids(older.comments)).toEqual(Array.from({ length: 50 }, (_, i) => 1 + i));
+        expect(older.nextCursor).toBeNull();
+        expect(
+          calls.find((call) => call.functionId === "gitlab::issue::notes")?.input,
+        ).toMatchObject({ sort: "desc", activity_filter: "only_comments", page: 1 });
+      }),
+    );
+
+    it.effect("fails rather than show a later page that repeats the one before", () =>
+      Effect.gen(function* () {
+        const { tracker } = issues(
+          {
+            "gitlab::issue::view": () => ISSUE,
+            "gitlab::issue::notes": () => ({ notes: newestFirst.slice(0, 100), next_page: 2 }),
+          },
+          { noteOrder: true },
+        );
+
+        const detail = yield* tracker.getIssue({ ...target, key: "7" });
+        const error = yield* tracker
+          .getComments({ ...target, key: "7", cursor: detail.commentsCursor! })
+          .pipe(Effect.flip);
+
+        expect(error.reason).toBe("failed");
+      }),
+    );
+
+    it.effect("refuses a cursor handed out for the other order", () =>
+      Effect.gen(function* () {
+        const { tracker, calls } = issues({}, { noteOrder: true });
+
+        const error = yield* tracker
+          .getComments({ ...target, key: "7", cursor: "2" })
+          .pipe(Effect.flip);
+
+        expect(error.reason).toBe("not-found");
+        expect(calls).toEqual([]);
+      }),
+    );
+  });
+
+  it.effect("marks the conversation unavailable when an unordered walk repeats a page", () =>
+    Effect.gen(function* () {
+      const page = Array.from({ length: 100 }, (_, index) => ({
+        author: USER,
+        body: `Comment ${index}`,
+        created_at: ISSUE.updated_at,
+        id: index + 1,
+        system: false,
+      }));
+      const { tracker } = issues({
+        "gitlab::issue::view": () => ISSUE,
+        "gitlab::issue::notes": (input) => ({ notes: page, next_page: Number(input.page) + 1 }),
+      });
+
+      const detail = yield* tracker.getIssue({ ...target, key: "7" });
+
+      expect(detail).toMatchObject({ comments: [], commentsUnavailable: true });
+    }),
+  );
+
+  it.effect("orders a listing by update only where the worker can", () =>
+    Effect.gen(function* () {
+      const listing = { ...target, involvement: "all", state: "open", limit: 20 } as const;
+      const answers = { "gitlab::issue::list": () => ({ issues: [ISSUE] }) };
+      const ordered = issues(answers, { listOrder: true });
+      const unordered = issues(answers);
+
+      yield* ordered.tracker.listIssues({ ...listing, sort: "updated" });
+      yield* ordered.tracker.listIssues({ ...listing, sort: "created" });
+      yield* unordered.tracker.listIssues({ ...listing, sort: "updated" });
+
+      expect(ordered.calls.map((call) => [call.input.order_by, call.input.sort])).toEqual([
+        ["updated_at", "desc"],
+        ["created_at", "desc"],
+      ]);
+      expect(unordered.calls[0]?.input).not.toHaveProperty("order_by");
+    }),
+  );
+
+  it.effect("fails a listing page that repeats the one before", () =>
+    Effect.gen(function* () {
+      const rows = Array.from({ length: 20 }, (_, index) => ({ ...ISSUE, iid: index + 1 }));
+      const { tracker } = issues({ "gitlab::issue::list": () => ({ issues: rows, next_page: 2 }) });
+      const listing = {
+        ...target,
+        involvement: "all",
+        state: "open",
+        limit: 20,
+        sort: "updated",
+      } as const;
+
+      const first = yield* tracker.listIssues(listing);
+      const error = yield* tracker
+        .listIssues({ ...listing, cursor: first.nextCursor! })
+        .pipe(Effect.flip);
+
+      expect(error.reason).toBe("failed");
+    }),
+  );
+
+  it.effect("lets a short page match its neighbour when the list moved between reads", () =>
+    Effect.gen(function* () {
+      // Limit 1: a new issue on top pushes the one already shown onto the next page.
+      const { tracker } = issues({
+        "gitlab::issue::list": () => ({ issues: [ISSUE], next_page: 2 }),
+      });
+      const listing = {
+        ...target,
+        involvement: "all",
+        state: "open",
+        limit: 1,
+        sort: "updated",
+      } as const;
+
+      const first = yield* tracker.listIssues(listing);
+      const second = yield* tracker.listIssues({ ...listing, cursor: first.nextCursor! });
+
+      expect(second.items.map((issue) => issue.key)).toEqual(["7"]);
     }),
   );
 });
