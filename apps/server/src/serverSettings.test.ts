@@ -2581,7 +2581,12 @@ it.effect("publishes edits made before the restored settings watch is registered
                       Stream.concat(Stream.never),
                     );
                   }
-                  if (directory !== active) return fs.watch(directory, options);
+                  // A live watch on the settings link's directory gets stray settings.json events
+                  // on macOS that reload "turn" ahead of the edit this test reads first.
+                  if (directory !== active) {
+                    options?.onReady?.();
+                    return Stream.never;
+                  }
                   if (yield* Deferred.isDone(replaced)) {
                     yield* Deferred.succeed(registering, undefined);
                     yield* Deferred.await(allowRegistration);
