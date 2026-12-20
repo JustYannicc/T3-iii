@@ -40,4 +40,4 @@ T3 Code strips invisible characters (such as zero-width and hidden tag character
 
 ## Share a thread
 
-**Copy thread** copies a Markdown link to the thread's own `t3-thread://v2/<environment>/<thread>` address. It opens in T3 Code on desktop, web, or mobile and pastes into any composer as a thread chip, without going through a hosted app. Only someone connected to the machine running that thread can view it. Older `https://app.t3.codes/threads/...` links still open in place.
+**Copy thread** copies a Markdown link to the thread's own `t3-thread://v2/<environment>/<thread>` address, without going through a hosted app. Inside T3 Code on desktop, web, or mobile it opens the thread and pastes into any composer as a thread chip; other apps show it as plain text. Only someone connected to the machine running that thread can view it. Older `https://app.t3.codes/threads/...` links still open in place inside T3 Code.

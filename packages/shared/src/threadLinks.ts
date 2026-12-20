@@ -261,9 +261,19 @@ export function parseThreadLinkHref(
   const path = href.slice(V2_PREFIX.length);
   const slash = path.indexOf("/");
   if (slash < 0) return null;
-  const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, slash)));
+  const environmentId = Option.getOrNull(decodeEnvironmentId(decodedSegment(path.slice(0, slash))));
   const threadId = Option.getOrNull(decodeThreadId(path.slice(slash + 1)));
   return environmentId === null || threadId === null ? null : { environmentId, threadId };
+}
+
+// Minted environment ids never hold `%`, so one that does was escaped by `threadUri`.
+function decodedSegment(segment: string): string {
+  if (!segment.includes("%")) return segment;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
@@ -306,18 +316,15 @@ export function guessThreadLinkRef(
   return null;
 }
 
-// A Markdown destination cannot hold these verbatim. v2 ids are written unescaped, so those links
-// become hosted links, which escape; v1 ids may be escaped because their readers also try decoding.
+// A Markdown destination cannot hold these verbatim, so ids holding them are escaped; their readers
+// also try decoding.
 const UNSAFE_HREF = /[\s<>\\\p{Cc}]/u;
 
 function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
   if (environmentId === null) {
     return V1_PREFIX + (UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId);
   }
-  // A v2 link splits at its first slash, so an environment id holding one cannot be written there.
-  return environmentId.includes("/") || UNSAFE_HREF.test(environmentId + threadId)
-    ? hostedThreadLink({ environmentId, threadId })
-    : `${V2_PREFIX}${environmentId}/${threadId}`;
+  return threadUri({ environmentId, threadId });
 }
 
 // A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
@@ -369,9 +376,8 @@ export function formatThreadLink(ref: ThreadLink, label?: string): string {
 }
 
 /**
- * The thread's own `t3-thread://` link. T3 Code opens it in place, so copying a thread never
- * sends anyone through a hosted app. Readers also try a thread id decoded; minted environment
- * ids never need escaping.
+ * The thread's own `t3-thread://` link, which T3 Code opens in place without any hosted app.
+ * A v2 link splits at its first slash, so an environment id holding one is escaped.
  */
 export function threadUri({ environmentId, threadId }: ScopedThreadRef): string {
   const environment = environmentId.includes("/") || UNSAFE_HREF.test(environmentId);

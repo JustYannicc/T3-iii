@@ -310,6 +310,10 @@ describe("hosted thread links", () => {
     expect(uri).toBe("t3-thread://v2/env-1/chat%201");
     expect(threadLinkCandidates(parseThreadLinkHref(uri)!, local)).toContainEqual(spaced);
     expect(threadLinkRefs(formatCopiedThreadLink(spaced), local)).toContainEqual(spaced);
+    // An environment id never splits at its own slash, and nothing falls back to a hosted link.
+    const slashed = ref("env/1", "chat 1");
+    expect(formatThreadLink(slashed)).toBe("<t3-thread://v2/env%2F1/chat%201>");
+    expect(threadLinkRefs(formatThreadLink(slashed), local)).toContainEqual(slashed);
   });
 
   it("escapes every id character a sentence or path could claim, and reads it back", () => {

@@ -6,6 +6,7 @@ import {
   managedRuntimeModeDenial,
 } from "@t3tools/client-runtime/contract-labels";
 import { localEnvironmentMcpUrl } from "@t3tools/client-runtime/connection";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
@@ -29,7 +30,6 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
-import { isLoopbackHostname } from "~/environments/primary/target";
 import { isElectron } from "~/env";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import {
@@ -665,7 +665,7 @@ function ConnectStep({
   // Without T3 Connect the address is the environment's own, which only some apps can reach.
   const reach = direct ? (
     <p className="text-xs text-muted-foreground">
-      {isLoopbackHostname(new URL(mcpUrl).hostname)
+      {isLocalLoopbackHost(new URL(mcpUrl).hostname)
         ? gt`Only apps on the same machine as ${{ environment: environment.label }} can reach this address.`
         : gt`Only apps that can reach this address can connect. Apps that run in the cloud can't reach an address on your private network.`}
     </p>
