@@ -25,6 +25,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { SingleHost } from "../policy/singleHost.ts";
 import { RuntimeConnectTunnel } from "../serverRuntimeState.ts";
 import { saveUptime } from "./alwaysOn.ts";
 import { CLOUD_ENDPOINT_RUNTIME_CONFIG } from "./config.ts";
@@ -302,6 +303,7 @@ export class ConnectReachability extends Context.Service<
 >()("t3/cloud/ConnectReachability") {}
 
 const make = Effect.gen(function* () {
+  const singleHost = yield* SingleHost;
   const runtime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = yield* HttpClient.HttpClient;
@@ -445,9 +447,12 @@ const make = Effect.gen(function* () {
   );
 
   const gatherFacts = Effect.gen(function* () {
-    const managedTunnelConfigured = Option.isSome(
-      yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG).pipe(Effect.orElseSucceed(Option.none)),
-    );
+    // A single host keeps a stored tunnel config but never runs it, so it reads as not linked.
+    const managedTunnelConfigured =
+      !singleHost &&
+      Option.isSome(
+        yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG).pipe(Effect.orElseSucceed(Option.none)),
+      );
     const connector = managedTunnelConfigured ? yield* runtime.inspectConnector : null;
     const endpoint =
       connector?.hostname && connector.readyConnections !== 0

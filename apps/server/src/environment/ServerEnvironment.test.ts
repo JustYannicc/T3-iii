@@ -355,13 +355,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-server-environment-publish-test-",
       });
+      const layerConfig = ServerConfig.layerTest(process.cwd(), baseDir);
       const layerTest = Layer.mergeAll(
         ServerEnvironment.layer.pipe(
           Layer.provide(ServerSecretStore.layer),
           Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(SingleHost.layerStockForTests),
         ),
         ServerSecretStore.layer,
-      ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
+      ).pipe(Layer.provide(layerConfig));
 
       yield* Effect.gen(function* () {
         const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -383,6 +385,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         yield* secrets.set(RELAY_URL_SECRET, encode("https://relay.example"));
         const linked = yield* serverEnvironment.getDescriptor;
         expect(linked.capabilities.agentActivityPublishing).toBe(true);
+        // A single host never publishes, so the same stored link reports nothing.
+        const singleHost = yield* ServerEnvironment.ServerEnvironment.pipe(
+          Effect.flatMap((environment) => environment.getDescriptor),
+          Effect.provide(
+            ServerEnvironment.layer.pipe(
+              Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, secrets)),
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(layerConfig),
+              Layer.fresh,
+            ),
+          ),
+        );
+        expect(singleHost.capabilities.agentActivityPublishing).toBe(false);
 
         yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("false"));
         const disabled = yield* serverEnvironment.getDescriptor;

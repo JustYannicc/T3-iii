@@ -341,7 +341,9 @@ export const make = Effect.gen(function* () {
   // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
   const readRuntimeFields = Effect.all({
-    agentActivityPublishing: readAgentActivityPublishingActive(secrets),
+    agentActivityPublishing: singleHost
+      ? Effect.succeed(false)
+      : readAgentActivityPublishingActive(secrets),
     alwaysOn: readAlwaysOn(secrets),
   });
   type RuntimeFields = Effect.Success<typeof readRuntimeFields>;

@@ -35,6 +35,7 @@ import { HttpServerRequest } from "effect/http";
 import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
+import { SingleHost } from "../policy/singleHost.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -627,6 +628,8 @@ export const layerMcpClientAuthenticator = Layer.effect(
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const environmentId = yield* environment.getEnvironmentId;
+    // A single host's thread links name the thread here, never the hosted app.
+    const singleHost = yield* SingleHost;
     const hostedAppUrl = yield* hostedAppUrlConfig.pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Outside MCP clients get app.t3.codes thread links", { cause }).pipe(
@@ -650,7 +653,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
                   access: client.access,
                   linked: client.peerLink,
                   linkExpiresAt: client.linkExpiresAt,
-                  ...(client.peerLink ? {} : { hostedAppUrl }),
+                  ...(client.peerLink || singleHost ? {} : { hostedAppUrl }),
                 },
                 capabilities: new Set<McpInvocationContext.McpCapability>([
                   "orchestration",

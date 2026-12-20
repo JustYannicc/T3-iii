@@ -1049,14 +1049,18 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
   ),
-  // Follows delegated tasks running in linked environments, including after a restart, and runs
-  // moves that waited for a turn to end. With links off, stored ones stay as they are.
+  // Follows delegated tasks running in linked environments, including after a restart. With links
+  // off they could never be reached, so they stay as they are.
   Layer.effectDiscard(
     Effect.gen(function* () {
       if ((yield* PeerLinks.PeerLinks).disabled !== undefined) return;
       yield* (yield* RemoteDelegation.RemoteDelegation).start();
-      yield* (yield* ThreadHandoff.ThreadHandoff).start_();
     }),
+  ),
+  // Runs moves that waited for a turn to end, and settles any a restart cut short. With links off
+  // a move fails here, before any peer is called, so its thread is usable again.
+  Layer.effectDiscard(
+    ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
   // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
   ProviderAutoUpdate.layer,
@@ -1231,7 +1235,7 @@ const layerMakeServer = Layer.unwrap(
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
-        // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
+        // Without T3 Connect a stored link stays as it was and nothing is restored from it.
         if (!(yield* ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy))) {
           yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
           return;
