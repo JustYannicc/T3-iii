@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  CommandId,
   EventId,
   MessageId,
   NodeId,
@@ -128,6 +129,7 @@ const withService = <A, E>(
     readonly storedValues: Effect.Effect<ReadonlyArray<string>>;
     readonly storedNames: Effect.Effect<ReadonlyArray<string>>;
     readonly dispatched: Array<OrchestrationV2ServerCommand>;
+    readonly threads: ThreadManagementService.ThreadManagementService["Service"];
   }) => Effect.Effect<A, E>,
   options: {
     readonly threadId?: ThreadId;
@@ -428,7 +430,8 @@ const withService = <A, E>(
         Effect.map((entries) => entries.map(([name]) => name)),
         Effect.orDie,
       );
-      return yield* body({ service, storedValues, storedNames, dispatched });
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      return yield* body({ service, storedValues, storedNames, dispatched, threads });
     }).pipe(Effect.provide(layerAll));
   }).pipe(Effect.provide(NodeServices.layer));
 
@@ -1132,5 +1135,104 @@ it.effect("a typed key is never sent to a provider other than the one its card o
     );
     assert.deepEqual(replacement.calls, []);
     assert.isFalse(backend.calls.includes("fulfil"));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+});
+
+it.effect("a service that cannot take the key ends the card, so the agent hears", () => {
+  const backend = fakeKeepingBackend();
+  backend.knobs.bindOutcome = "failed";
+  return withService(
+    ({ service, dispatched, storedNames }) =>
+      Effect.gen(function* () {
+        yield* service.askKept({ threadId, turnItemId, projectId, keep });
+        const failed = yield* service
+          .answer({
+            threadId,
+            turnItemId,
+            answer: { type: "keep", name: "EXAMPLE_KEY", secret: KEPT_MARKER },
+          })
+          .pipe(Effect.flip);
+        assert.equal(failed.reason, "consumer_failed");
+        assert.include(firstSecretRecord(dispatched), { secretStatus: "cancelled" });
+        assert.deepEqual(yield* storedNames, []);
+      }),
+    { keeper: fakeKeeperLayer(backend), keep },
+  );
+});
+
+it.effect("a key kept after its card closed is reported as not delivered to the agent", () => {
+  const backend = fakeKeepingBackend();
+  backend.knobs.bindAfterPolls = 1;
+  return withService(
+    ({ service, threads }) =>
+      Effect.gen(function* () {
+        yield* service.askKept({ threadId, turnItemId, projectId, keep });
+        const fulfilled = yield* Deferred.make<void>();
+        backend.knobs.onCall = (call) =>
+          call === "fulfil" ? Deferred.succeed(fulfilled, undefined) : Effect.void;
+        const answering = yield* Effect.forkChild(
+          service
+            .answer({
+              threadId,
+              turnItemId,
+              answer: { type: "keep", name: "EXAMPLE_KEY", secret: KEPT_MARKER },
+            })
+            .pipe(Effect.flip),
+        );
+        yield* Deferred.await(fulfilled);
+        // The agent's wait ends while the service is still taking the key.
+        yield* threads.dispatch({
+          type: "secret_request.record",
+          commandId: CommandId.make("secret-request:closed-by-wait"),
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          turnItemId,
+          label: "GitHub token",
+          reason: "Used as GH_TOKEN.",
+          keep,
+          secretStatus: "cancelled",
+        });
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Fiber.join(answering)).reason, "kept_unclaimed");
+      }),
+    { keeper: fakeKeeperLayer(backend), keep },
+  );
+});
+
+it.effect("a retried request keeps its card on the keeper it first opened with", () => {
+  const backend = fakeKeepingBackend();
+  return Effect.gen(function* () {
+    const secretsDir = yield* FileSystem.FileSystem.pipe(
+      Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "secret-store-repin-" })),
+    );
+    yield* withService(
+      ({ service }) => service.askKept({ threadId, turnItemId, projectId, keep }),
+      {
+        keeper: fakeKeeperLayer(backend),
+        keep,
+        directory: secretsDir,
+      },
+    );
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          const retried = yield* service
+            .askKept({ threadId, turnItemId, projectId, keep })
+            .pipe(Effect.flip);
+          assert.equal(retried.reason, "keeper_changed");
+        }),
+      {
+        keeper: fakeKeeperLayer(fakeKeepingBackend(), {
+          [SecretProviderId.make("keeper-new")]: {
+            kind: SecretProviderKind.make("fake_keeper"),
+            label: "New",
+            config: {},
+          },
+        }),
+        keep,
+        directory: secretsDir,
+      },
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 });

@@ -32,6 +32,8 @@ export class SecretKeeper extends Context.Service<
       readonly requestKey: string;
       readonly purpose: SecretKeepPurpose;
       readonly name?: string;
+      /** A retry of a card passes the keeper it was opened with. */
+      readonly keeper?: string;
     }) => Effect.Effect<
       { readonly reused: KeptUse } | { readonly ask: true; readonly keeper: string },
       SecretKeepError
@@ -163,8 +165,11 @@ export const make = Effect.fn("SecretKeeper.make")(function* (options: {
     );
   });
 
-  const ask: SecretKeeper["Service"]["ask"] = Effect.fn("SecretKeeper.ask")(function* (input) {
-    const found = yield* requireCurrent;
+  const ask: SecretKeeper["Service"]["ask"] = Effect.fn("SecretKeeper.ask")(function* ({
+    keeper,
+    ...input
+  }) {
+    const found = yield* keeper === undefined ? requireCurrent : requireKeeper(keeper);
     const answer = yield* found.keep.ask(found.config, input);
     return "existing" in answer && answer.existing.consumer === "bound"
       ? { reused: answer.existing.use }

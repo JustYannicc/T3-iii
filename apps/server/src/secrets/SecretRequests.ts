@@ -52,7 +52,7 @@ const KEEP_FAILURES = {
   name_taken: "name_taken",
   name_shared: "name_shared",
   not_findable: "not_findable",
-  request_closed: "already_answered",
+  request_closed: "not_found",
   refused: "not_findable",
   purpose_mismatch: "purpose_mismatch",
   keeper_changed: "keeper_changed",
@@ -376,47 +376,64 @@ const make = Effect.gen(function* () {
     }
     const requestKey = yield* keepRequestKey(input.threadId, item.id);
     const keeperId = yield* pinnedKeeper(requestKey);
-    const kept =
-      answer.type === "decline"
-        ? undefined
-        : yield* (
-            answer.type === "keep"
-              ? keeper.keep({
-                  keeper: keeperId,
-                  requestKey,
-                  name: answer.name,
-                  value: answer.secret,
-                  wait: KEPT_BINDING_WAIT,
-                })
-              : keeper.pick({
-                  keeper: keeperId,
-                  requestKey,
-                  name: answer.name,
-                  wait: KEPT_BINDING_WAIT,
-                })
-          ).pipe(Effect.mapError(keepFailure), Effect.flatMap(decodeKept));
-    if (kept === undefined) {
+    const record = (secretStatus: "saved" | "declined" | "cancelled", kept?: SecretRequestKept) =>
+      threadManagement
+        .dispatch({
+          type: "secret_request.record",
+          commandId: CommandId.make(`secret-request:${item.id}:${secretStatus}`),
+          threadId: input.threadId,
+          runId: item.runId!,
+          nodeId: item.nodeId!,
+          turnItemId: item.id,
+          label: item.label,
+          reason: item.reason,
+          ...(item.url === undefined ? {} : { url: item.url }),
+          ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
+          ...(item.keep === undefined ? {} : { keep: item.keep }),
+          ...(kept === undefined ? {} : { kept }),
+          secretStatus,
+        })
+        .pipe(
+          Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })),
+        );
+    // A provider that can no longer finish this card leaves it unanswerable: end it so the agent hears.
+    const endCard = Effect.suspend(() =>
+      keeper.close({ keeper: keeperId, requestKey, outcome: "cancelled" }),
+    ).pipe(
+      Effect.andThen(Effect.suspend(() => record("cancelled"))),
+      Effect.andThen(removeLogged(pinName(requestKey))),
+      Effect.ignore,
+    );
+    if (answer.type === "decline") {
       yield* keeper.close({ keeper: keeperId, requestKey, outcome: "declined" });
+      yield* record("declined");
+      yield* removeLogged(pinName(requestKey));
+      return;
     }
-    const secretStatus = kept === undefined ? "declined" : "saved";
-    yield* threadManagement
-      .dispatch({
-        type: "secret_request.record",
-        commandId: CommandId.make(`secret-request:${item.id}:${secretStatus}`),
-        threadId: input.threadId,
-        runId: item.runId!,
-        nodeId: item.nodeId!,
-        turnItemId: item.id,
-        label: item.label,
-        reason: item.reason,
-        ...(item.url === undefined ? {} : { url: item.url }),
-        ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
-        ...(item.keep === undefined ? {} : { keep: item.keep }),
-        ...(kept === undefined ? {} : { kept }),
-        secretStatus,
-      })
-      .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })));
+    const kept = yield* (
+      answer.type === "keep"
+        ? keeper.keep({
+            keeper: keeperId,
+            requestKey,
+            name: answer.name,
+            value: answer.secret,
+            wait: KEPT_BINDING_WAIT,
+          })
+        : keeper.pick({ keeper: keeperId, requestKey, name: answer.name, wait: KEPT_BINDING_WAIT })
+    ).pipe(
+      Effect.mapError(keepFailure),
+      Effect.flatMap(decodeKept),
+      Effect.tapError((error) =>
+        error.reason === "consumer_failed" || error.reason === "not_found" ? endCard : Effect.void,
+      ),
+    );
+    yield* record("saved", kept);
     yield* removeLogged(pinName(requestKey));
+    // The card may have closed while the service took the key; the agent then never hears of it.
+    const { item: card } = yield* loadCard(input.threadId, item.id);
+    if (card.secretStatus !== "saved") {
+      return yield* new SecretRequestError({ reason: "kept_unclaimed" });
+    }
   });
 
   const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(
@@ -443,9 +460,11 @@ const make = Effect.gen(function* () {
     function* (input) {
       const { name, service, site, account } = input.keep;
       const requestKey = yield* keepRequestKey(input.threadId, input.turnItemId);
+      const pinned = yield* pinnedKeeper(requestKey).pipe(Effect.option);
       const asked = yield* keeper
         .ask({
           requestKey,
+          ...(Option.isSome(pinned) ? { keeper: pinned.value } : {}),
           purpose: {
             project: input.projectId,
             service,
@@ -456,7 +475,14 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(keepFailure));
       if ("reused" in asked) return { reused: yield* decodeKept(asked.reused) };
-      yield* pinKeeper(requestKey, input.projectId, asked.keeper);
+      // A retry keeps the first pin; a card already answered needs none.
+      const answered = yield* loadCard(input.threadId, input.turnItemId).pipe(
+        Effect.map(({ item }) => item.secretStatus !== "pending"),
+        Effect.orElseSucceed(() => false),
+      );
+      if (Option.isNone(pinned) && !answered) {
+        yield* pinKeeper(requestKey, input.projectId, asked.keeper);
+      }
       return { ask: true as const };
     },
   );

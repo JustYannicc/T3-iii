@@ -127,6 +127,8 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   consumer_failed: "The service could not take this key. Check it and try again.",
   consumer_pending: "The key is saved, but the service hasn't taken it yet. Try again in a moment.",
   not_a_keep_request: "This request does not keep keys.",
+  kept_unclaimed:
+    "The key is kept, but the agent stopped waiting for it. It can use the key by name next time.",
   purpose_mismatch:
     "This request was opened for another use. Ask again with a new clientRequestId.",
   keeper_changed:

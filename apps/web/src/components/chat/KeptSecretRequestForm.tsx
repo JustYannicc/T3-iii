@@ -20,7 +20,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -69,6 +69,8 @@ export function KeptSecretRequestForm(props: {
   });
   // The server takes keep and pick answers only with this scope.
   const canKeep = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
+  // Only once the host says so, so the note never flashes while scopes load.
+  const keepDenied = useEnvironmentScopeDenied(props.environmentId, AuthProvidersManageScope);
   const [mode, setMode] = useState<Mode>("new");
   const [name, setName] = useState(props.keep.name ?? "");
   const [value, setValue] = useState("");
@@ -189,7 +191,10 @@ export function KeptSecretRequestForm(props: {
             value={[mode]}
             onValueChange={(next) => {
               const selected = next[0];
-              if (selected === "new" || selected === "saved") setMode(selected);
+              if (selected !== "new" && selected !== "saved") return;
+              // The masked field unmounts; its value must not outlive it.
+              if (selected === "saved") setValue("");
+              setMode(selected);
               setError(null);
             }}
           >
@@ -326,11 +331,11 @@ export function KeptSecretRequestForm(props: {
             <T>Decline</T>
           </Button>
         </div>
-        {canKeep ? null : (
+        {keepDenied ? (
           <p className="px-1 text-xs text-muted-foreground">
             <T>Only someone who can manage secret providers here can keep keys.</T>
           </p>
-        )}
+        ) : null}
         {error !== null ? <SecretRequestAlert id={errorId}>{error}</SecretRequestAlert> : null}
       </SecretRequestBody>
     </SecretRequestFrame>
