@@ -4,7 +4,6 @@ import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusText } from "@t3tools/client-runtime/connection";
-import * as Option from "effect/Option";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -40,20 +39,19 @@ const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
-  const bound = useAtomValue(environmentCatalog.hostBindingValueAtom);
   const held = useAtomValue(environmentCatalog.heldEntriesValueAtom);
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
   }
-  // The bound host is gone, or the page's own host is held because the binding cannot be read:
-  // nothing will connect until the user pairs or picks a host.
+  // The page's own host answered but is held: the bound host is gone or the binding cannot be
+  // read. Nothing connects until the user pairs or picks a host. Before that host answers, the
+  // page is still starting, not unpaired.
   if (
     isReady &&
     environments.length === 0 &&
-    (Option.isSome(bound) ||
-      [...held.values()].some((entry) => entry.target._tag === "PrimaryConnectionTarget"))
+    [...held.values()].some((entry) => entry.target._tag === "PrimaryConnectionTarget")
   ) {
     return <HostedEmptyState />;
   }

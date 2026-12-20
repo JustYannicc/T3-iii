@@ -629,7 +629,13 @@ export const make = Effect.gen(function* () {
           }
           yield* closeServiceScope(environmentId);
         }
-        return yield* createServiceScope(entry);
+        const supervisor = yield* createServiceScope(entry);
+        // A binding switch can land while the supervisor is built; a host it held off keeps none.
+        if (!(yield* SubscriptionRef.get(visibleEntries)).has(environmentId)) {
+          yield* closeServiceScope(environmentId);
+          return yield* new EnvironmentNotRegisteredError({ environmentId });
+        }
+        return supervisor;
       }),
     );
   });
@@ -1474,8 +1480,13 @@ export const make = Effect.gen(function* () {
         const entry = yield* userEntry(environmentId);
         const routes = connectionRoutes(entry);
         const byId = new Map(routes.map((route) => [connectionRouteId(route.target), route]));
-        const reordered = routeIds.flatMap((id) => byId.get(id) ?? []);
-        if (reordered.length !== routes.length || new Set(routeIds).size !== routes.length) {
+        // A single-host client lists only direct routes; the hidden ones keep their saved order.
+        const orderedIds =
+          hostBindingStore === undefined
+            ? routeIds
+            : [...routeIds, ...[...byId.keys()].filter((id) => !routeIds.includes(id))];
+        const reordered = orderedIds.flatMap((id) => byId.get(id) ?? []);
+        if (reordered.length !== routes.length || new Set(orderedIds).size !== routes.length) {
           return yield* new ConnectionBlockedError({
             reason: "configuration",
             ...translatableDetail(msg("The route order must list every saved route once.")),

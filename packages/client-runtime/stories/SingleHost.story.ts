@@ -270,6 +270,19 @@ describe("Spec: Single-host clients", () => {
         expect(host.httpRequests.filter((r) => r.url.startsWith(alias))).toHaveLength(0);
         expect(host.sockets.filter((socket) => socket.url.startsWith(aliasWs))).toHaveLength(0);
       }),
+      Story.do("reorder the listed routes without naming the hidden one", (state) =>
+        Effect.gen(function* () {
+          const listed = (yield* SubscriptionRef.get(state.registry().entries)).get(
+            mixed.environmentId,
+          );
+          expect(listed?.alternateRoutes).toBeUndefined();
+          yield* state
+            .registry()
+            .reorderRoutes(mixed.environmentId, [
+              `bearer:${mixed.environmentId}:${mixed.options.httpBaseUrl}`,
+            ]);
+        }),
+      ),
       Story.do("both routes stay saved", (state) => {
         expect(state.storage.targetsByEnv.get(mixed.environmentId)).toHaveLength(2);
       }),
