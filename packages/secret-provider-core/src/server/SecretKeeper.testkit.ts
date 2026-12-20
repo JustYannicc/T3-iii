@@ -216,6 +216,12 @@ export const fakeKeepingBackend = () => {
       generation += 1;
       secrets.set(name, { value, findable: true, generation });
     },
+    /** Every open request expires at the provider. */
+    expirePending: () => {
+      for (const request of requests.values()) {
+        if (request.state === "pending") request.state = "closed";
+      }
+    },
     /** Deleting and remaking a name gives it a new generation, which ends its loans. */
     remake: (name: string, value: string) => {
       generation += 1;

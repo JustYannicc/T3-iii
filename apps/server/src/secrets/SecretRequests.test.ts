@@ -1247,3 +1247,25 @@ it.effect("a retried request keeps its card on the keeper it first opened with",
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 });
+
+it.effect("a card whose provider request expired ends, so the agent hears", () => {
+  const backend = fakeKeepingBackend();
+  return withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.askKept({ threadId, turnItemId, projectId, keep });
+        backend.expirePending();
+        const expired = yield* service
+          .answer({
+            threadId,
+            turnItemId,
+            answer: { type: "keep", name: "EXAMPLE_KEY", secret: KEPT_MARKER },
+          })
+          .pipe(Effect.flip);
+        assert.equal(expired.reason, "not_found");
+        assert.include(firstSecretRecord(dispatched), { secretStatus: "cancelled" });
+        assert.equal(backend.secrets.size, 0);
+      }),
+    { keeper: fakeKeeperLayer(backend), keep },
+  );
+});

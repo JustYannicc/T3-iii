@@ -127,7 +127,7 @@ export const make = Effect.fn("SecretKeeper.make")(function* (options: {
     );
 
   // A lost reply is recovered from the request's state; a retried call would answer the same.
-  // A refusal of a request that is still open means it already holds another answer.
+  // A refusal of a request the provider reports fulfilled means it already holds another answer.
   const recover = (found: Keeper, requestKey: string) => (error: SecretKeepError) =>
     error.reason !== "unavailable" && error.reason !== "request_closed"
       ? Effect.fail(error)
@@ -140,7 +140,7 @@ export const make = Effect.fn("SecretKeeper.make")(function* (options: {
                 : error.reason === "unavailable" && state.state === "fulfilled"
                   ? Effect.succeed(state.kept)
                   : Effect.fail(
-                      error.reason === "request_closed"
+                      error.reason === "request_closed" && state.state === "fulfilled"
                         ? new SecretKeepError({ reason: "request_fulfilled" })
                         : error,
                     ),
@@ -214,7 +214,7 @@ export const make = Effect.fn("SecretKeeper.make")(function* (options: {
               .pipe(
                 Effect.flatMap((state) =>
                   Effect.fail(
-                    state.state === "closed"
+                    state.state !== "fulfilled"
                       ? error
                       : new SecretKeepError({ reason: "request_fulfilled" }),
                   ),
