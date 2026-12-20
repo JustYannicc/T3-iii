@@ -13,8 +13,9 @@ import type { MessageResolver } from "~/i18n/messages";
 type Unreachable = Extract<EnvironmentConnectReachability, { readonly status: "unreachable" }>;
 
 /**
- * What stands between the user and the wizard's steps. Only `open` lets them go on: cloud apps
- * need a public address, so the environment must answer on its T3 Connect tunnel.
+ * What stands between the user and the wizard's steps. Only `open` lets them go on. Through T3
+ * Connect, cloud apps need a public address, so the environment must answer on its tunnel.
+ * Without it, an app signs in on the environment's own address (`resolveDirectMcpGate`).
  */
 export type McpGate =
   | { readonly kind: "checking" }
@@ -29,7 +30,27 @@ export type McpGate =
   | { readonly kind: "error"; readonly message: string }
   | { readonly kind: "turn-on" }
   | { readonly kind: "offline"; readonly reachability: Unreachable | null }
+  /** This device reaches the environment only over plain http, where apps cannot sign in. */
+  | { readonly kind: "no-sign-in-address" }
   | { readonly kind: "open"; readonly mcpUrl: string };
+
+/**
+ * The gate without T3 Connect: an app signs in on the environment's own address with an approval
+ * code, so only apps that can reach that address get in.
+ */
+export function resolveDirectMcpGate(input: {
+  readonly connected: boolean;
+  /** The environment's `mcpApprovalCodes` capability; undefined until its config loads. */
+  readonly approvalCodes: boolean | undefined;
+  /** The environment's https or loopback MCP address on a route this device uses, else null. */
+  readonly mcpUrl: string | null;
+}): McpGate {
+  if (!input.connected) return { kind: "disconnected", relay: null };
+  if (input.approvalCodes === undefined) return { kind: "checking" };
+  if (!input.approvalCodes) return { kind: "update" };
+  if (input.mcpUrl === null) return { kind: "no-sign-in-address" };
+  return { kind: "open", mcpUrl: input.mcpUrl };
+}
 
 export function resolveMcpGate(
   input: {

@@ -1326,7 +1326,6 @@ function ThreadListRowView(props: ThreadRowData) {
           threadChipCopyTarget(
             { environmentId: thread.environmentId, threadId: thread.id },
             thread.title,
-            undefined,
             m,
           ).value,
         );

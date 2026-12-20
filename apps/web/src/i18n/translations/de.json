@@ -13062,7 +13062,6 @@
   "e97ae06dbdd1bb66": "Zugriff",
   "11940688ec3a7047": "Verbinden",
   "f5ccb1b5c018dcf4": "Verbinde dich zuerst mit einer Umgebung.",
-  "035b7343f23df8b2": "T3 Connect ist in diesem Build nicht verfügbar.",
   "3086b6040d9dca6a": "Was kann die App?",
   "b3ef59c48894e675": ["Was darf ", ["app"], " tun?"],
   "d3be0244005cb3ff": "Führt Befehle aus und bearbeitet Dateien, ohne zu fragen",
@@ -13101,6 +13100,19 @@
   "8997cba2abc2b94f": "Nur von dir genehmigte Apps können sie nutzen. Du kannst sie in den Einstellungen abschalten.",
   "e0ba31a8b02bd1a8": "Aktivieren",
   "92fb7ae87f357ba8": "Tunnel verwalten",
+  "49d1d39add4e2ca7": ["Prüfe ", ["environment"], "…"],
+  "dd3c89542788852b": ["Apps können sich von hier aus nicht bei ", ["environment"], " anmelden"],
+  "c9ca64b5c6412344": [
+    "Dieses Gerät erreicht ",
+    ["environment"],
+    " nur über einfaches http. Apps melden sich über https an oder über localhost auf demselben Rechner."
+  ],
+  "283ec4557754c85d": [
+    "Nur Apps auf demselben Rechner wie ",
+    ["environment"],
+    " können diese Adresse erreichen."
+  ],
+  "b30611a841c849fc": "Nur Apps, die diese Adresse erreichen, können sich verbinden. Apps in der Cloud erreichen keine Adresse in deinem privaten Netzwerk.",
   "f035d15b725e7af5": "Wenn die App die Anmeldeseite öffnet, wähle aus, was sie darf, und genehmige es mit deinem T3-Connect-Konto.",
   "815797a8ec35954c": [
     "Wenn ",
@@ -15995,7 +16007,6 @@
     ]
   ],
   "e7daed778fd4247a": [["label"], ": ", ["scopes"], " anzeigen"],
-  "04f729dd1a840032": "Link zur gehosteten App konnte nicht kopiert werden",
   "6c7942597907c88b": "Kopplungs-URL konnte nicht kopiert werden",
   "d73be50d0ec65421": "Kopplungscode konnte nicht kopiert werden",
   "3485db010ff57d6d": "Kopieren in die Zwischenablage nicht verfügbar",
@@ -16004,9 +16015,7 @@
   "21a479a4e2ae9e93": ["Link erstellt um ", ["time"]],
   "9e63ae73ea8df3f1": "Berechtigungen des Kopplungslinks",
   "dbe183a9dbab32db": "Link anzeigen",
-  "ed2bb78baf496744": "Kopplungslink der gehosteten App",
   "1beaf4a85c14844b": "Kopplungscode",
-  "e4492a691453dc80": "Kopieren in die Zwischenablage ist hier nicht verfügbar. Öffne diesen Link zur gehosteten App auf dem Gerät, das du verbinden möchtest, oder kopiere ihn manuell.",
   "433cae14fadad2c9": "Kopieren in die Zwischenablage ist hier nicht verfügbar. Öffne diese vollständige Kopplungs-URL auf dem Gerät, das du verbinden möchtest, oder kopiere sie manuell.",
   "d9f4dc4452ea2a59": "Kopieren in die Zwischenablage ist hier nicht verfügbar. Kopiere diesen Code manuell in einen anderen Client.",
   "e3b779ad4005fa71": "Kopplungslink. Scannen, um ihn auf einem anderen Gerät zu öffnen",
@@ -16617,7 +16626,6 @@
       }
     ]
   ],
-  "4ee96a892dc0c0d9": "Öffnet die gehostete App, keine Installation nötig",
   "a5352b78d2b927b7": "Geräte im selben Netzwerk",
   "bcc6fe6a75afe4c6": "Geräte in deinem privaten Netzwerk",
   "ceeec3aac269c31b": "Von überall erreichbar",

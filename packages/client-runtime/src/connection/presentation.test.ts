@@ -16,6 +16,7 @@ import {
   connectionStatusText,
   connectionStatusTitle,
   environmentMcpUrl,
+  localEnvironmentMcpUrl,
   presentConnectionState,
 } from "./presentation.ts";
 
@@ -92,6 +93,11 @@ describe("connection presentation", () => {
         relayHttpBaseUrl: "https://tunnel.example.test",
       }),
     ).toBe("https://tunnel.example.test/mcp");
+    // An app signs in only over https or loopback, so a plain-http route is passed over.
+    expect(localEnvironmentMcpUrl({ entry, connectedTarget: tailnet.target })).toBe(
+      "https://machine.tailnet.ts.net/mcp",
+    );
+    expect(localEnvironmentMcpUrl({ entry: { ...entry, alternateRoutes: [tailnet] } })).toBeNull();
   });
 
   it("distinguishes initial connection, reconnect, and retry errors", () => {

@@ -12877,7 +12877,6 @@
   "e97ae06dbdd1bb66": "Åtkomst",
   "11940688ec3a7047": "Anslut",
   "f5ccb1b5c018dcf4": "Anslut till en miljö först.",
-  "035b7343f23df8b2": "T3 Connect är inte tillgängligt i den här versionen.",
   "3086b6040d9dca6a": "Vad får appen göra?",
   "b3ef59c48894e675": ["Vad kan ", ["app"], " göra?"],
   "d3be0244005cb3ff": "Kör kommandon och redigerar filer utan att fråga",
@@ -12909,6 +12908,19 @@
   "8997cba2abc2b94f": "Bara appar du godkänner kan använda den. Du kan stänga av det i Inställningar.",
   "e0ba31a8b02bd1a8": "Aktivera",
   "92fb7ae87f357ba8": "Hantera tunnlar",
+  "49d1d39add4e2ca7": ["Kontrollerar ", ["environment"], "…"],
+  "dd3c89542788852b": ["Appar kan inte logga in på ", ["environment"], " härifrån"],
+  "c9ca64b5c6412344": [
+    "Den här enheten når ",
+    ["environment"],
+    " bara via vanlig http. Appar loggar in via https, eller via localhost på samma dator."
+  ],
+  "283ec4557754c85d": [
+    "Bara appar på samma dator som ",
+    ["environment"],
+    " kan nå den här adressen."
+  ],
+  "b30611a841c849fc": "Bara appar som når den här adressen kan ansluta. Appar som körs i molnet kan inte nå en adress i ditt privata nätverk.",
   "f035d15b725e7af5": "När appen öppnar inloggningssidan väljer du vad den får göra och godkänner med ditt T3 Connect-konto.",
   "815797a8ec35954c": [
     "När ",
@@ -15850,7 +15862,6 @@
     ]
   ],
   "e7daed778fd4247a": [["label"], ": visa ", ["scopes"]],
-  "04f729dd1a840032": "Kunde inte kopiera länken till webbappen",
   "6c7942597907c88b": "Kunde inte kopiera parkopplings-URL:en",
   "d73be50d0ec65421": "Kunde inte kopiera parkopplingskoden",
   "3485db010ff57d6d": "Kopiering till urklipp är inte tillgänglig",
@@ -15859,9 +15870,7 @@
   "21a479a4e2ae9e93": ["Länken skapades ", ["time"]],
   "9e63ae73ea8df3f1": "Omfång för parkopplingslänken",
   "dbe183a9dbab32db": "Visa länk",
-  "ed2bb78baf496744": "Parkopplingslänk för webbappen",
   "1beaf4a85c14844b": "Parkopplingskod",
-  "e4492a691453dc80": "Kopiering till urklipp är inte tillgänglig här. Öppna eller kopiera länken till webbappen manuellt på enheten du vill ansluta.",
   "433cae14fadad2c9": "Kopiering till urklipp är inte tillgänglig här. Öppna eller kopiera hela parkopplings-URL:en manuellt på enheten du vill ansluta.",
   "d9f4dc4452ea2a59": "Kopiering till urklipp är inte tillgänglig här. Kopiera koden manuellt till en annan klient.",
   "e3b779ad4005fa71": "Parkopplingslänk. Skanna för att öppna på en annan enhet",
@@ -16454,7 +16463,6 @@
       }
     ]
   ],
-  "4ee96a892dc0c0d9": "Öppnar webbappen, ingen installation behövs",
   "a5352b78d2b927b7": "Enheter på samma nätverk",
   "bcc6fe6a75afe4c6": "Enheter på ditt privata nätverk",
   "ceeec3aac269c31b": "Kan nås från var som helst",

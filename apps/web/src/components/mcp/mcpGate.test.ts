@@ -1,7 +1,7 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveMcpGate } from "./mcpGate";
+import { resolveDirectMcpGate, resolveMcpGate } from "./mcpGate";
 
 const reachable = {
   status: "reachable",
@@ -116,5 +116,29 @@ describe("resolveMcpGate", () => {
     ],
   ] as const)("stays closed with %s", (_, input, kind) => {
     expect(resolveMcpGate(input).kind).toBe(kind);
+  });
+});
+
+describe("resolveDirectMcpGate", () => {
+  const direct = {
+    connected: true,
+    approvalCodes: true,
+    mcpUrl: "https://host.example.test/mcp",
+  } satisfies Parameters<typeof resolveDirectMcpGate>[0];
+
+  it("opens on the environment's own address, with no T3 Connect", () => {
+    expect(resolveDirectMcpGate(direct)).toEqual({
+      kind: "open",
+      mcpUrl: "https://host.example.test/mcp",
+    });
+  });
+
+  it.each([
+    ["no connection", { ...direct, connected: false }, "disconnected"],
+    ["its config unread", { ...direct, approvalCodes: undefined }, "checking"],
+    ["no approval codes", { ...direct, approvalCodes: false }, "update"],
+    ["only a plain-http address", { ...direct, mcpUrl: null }, "no-sign-in-address"],
+  ] as const)("stays closed with %s", (_, input, kind) => {
+    expect(resolveDirectMcpGate(input).kind).toBe(kind);
   });
 });

@@ -1,8 +1,10 @@
 import type { DesktopUpdateState } from "@t3tools/contracts";
+import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import { describe, expect, it } from "vite-plus/test";
 import type { ServerClientSessionRecord } from "~/environments/primary";
 import {
   isServerNetworkAccessible,
+  resolveAdvertisedEndpointPairingUrl,
   resolveCurrentOriginPairingUrl,
   resolveLocalVersionStatusLabel,
   selectQrEndpointOption,
@@ -48,6 +50,25 @@ describe("resolveCurrentOriginPairingUrl", () => {
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
   ])("from %s", (href, expected) => {
     expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
+  });
+});
+
+describe("resolveAdvertisedEndpointPairingUrl", () => {
+  it.each([
+    ["http://192.168.1.44:3773", "compatible", "http://192.168.1.44:3773/pair#token=abc"],
+    ["https://host.example.ts.net", "compatible", "https://host.example.ts.net/pair#token=abc"],
+    ["https://host.example.ts.net", "unknown", "https://host.example.ts.net/pair#token=abc"],
+  ] as const)("pairs %s (%s for the hosted app) on the host itself", (url, hosted, expected) => {
+    const endpoint = createAdvertisedEndpoint({
+      id: "server:test",
+      label: "Test",
+      provider: { id: "server", label: "Server", kind: "core", isAddon: false },
+      httpBaseUrl: url,
+      reachability: "private-network",
+      hostedHttpsCompatibility: hosted,
+      source: "server",
+    });
+    expect(resolveAdvertisedEndpointPairingUrl(endpoint, "abc")).toBe(expected);
   });
 });
 

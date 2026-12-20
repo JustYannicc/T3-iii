@@ -13003,7 +13003,6 @@
   "e97ae06dbdd1bb66": "Accès",
   "11940688ec3a7047": "Connexion",
   "f5ccb1b5c018dcf4": "Connectez-vous d’abord à un environnement.",
-  "035b7343f23df8b2": "T3 Connect n’est pas disponible dans cette version.",
   "3086b6040d9dca6a": "Que peut faire l’app ?",
   "b3ef59c48894e675": ["Que peut faire ", ["app"], " ?"],
   "d3be0244005cb3ff": "Exécute des commandes et modifie des fichiers sans demander",
@@ -13042,6 +13041,23 @@
   "8997cba2abc2b94f": "Seules les apps que vous approuvez peuvent l’utiliser. Vous pouvez le désactiver dans les Paramètres.",
   "e0ba31a8b02bd1a8": "Activer",
   "92fb7ae87f357ba8": "Gérer les tunnels",
+  "49d1d39add4e2ca7": ["Vérification de ", ["environment"], "…"],
+  "dd3c89542788852b": [
+    "Les apps ne peuvent pas se connecter à ",
+    ["environment"],
+    " depuis cet appareil"
+  ],
+  "c9ca64b5c6412344": [
+    "Cet appareil n’atteint ",
+    ["environment"],
+    " qu’en http simple. Les apps se connectent en https, ou via localhost sur la même machine."
+  ],
+  "283ec4557754c85d": [
+    "Seules les apps sur la même machine que ",
+    ["environment"],
+    " peuvent atteindre cette adresse."
+  ],
+  "b30611a841c849fc": "Seules les apps qui atteignent cette adresse peuvent se connecter. Les apps dans le cloud ne peuvent pas atteindre une adresse de votre réseau privé.",
   "f035d15b725e7af5": "Quand l’app ouvre la page de connexion, choisissez ce qu’elle peut faire et approuvez avec votre compte T3 Connect.",
   "815797a8ec35954c": [
     "Quand ",
@@ -16002,7 +16018,6 @@
     ]
   ],
   "e7daed778fd4247a": [["label"], " : afficher ", ["scopes"]],
-  "04f729dd1a840032": "Impossible de copier le lien de l’app hébergée",
   "6c7942597907c88b": "Impossible de copier l’URL d’appairage",
   "d73be50d0ec65421": "Impossible de copier le code d’appairage",
   "3485db010ff57d6d": "Copie dans le presse-papiers indisponible",
@@ -16011,9 +16026,7 @@
   "21a479a4e2ae9e93": ["Lien créé à ", ["time"]],
   "9e63ae73ea8df3f1": "Portées du lien d’appairage",
   "dbe183a9dbab32db": "Afficher le lien",
-  "ed2bb78baf496744": "Lien d’appairage de l’app hébergée",
   "1beaf4a85c14844b": "Code d’appairage",
-  "e4492a691453dc80": "La copie dans le presse-papiers n’est pas disponible ici. Ouvrez ou copiez manuellement ce lien de l’app hébergée sur l’appareil à connecter.",
   "433cae14fadad2c9": "La copie dans le presse-papiers n’est pas disponible ici. Ouvrez ou copiez manuellement cette URL d’appairage complète sur l’appareil à connecter.",
   "d9f4dc4452ea2a59": "La copie dans le presse-papiers n’est pas disponible ici. Copiez manuellement ce code dans un autre client.",
   "e3b779ad4005fa71": "Lien d’appairage. Scannez pour l’ouvrir sur un autre appareil",
@@ -16618,7 +16631,6 @@
       }
     ]
   ],
-  "4ee96a892dc0c0d9": "Ouvre l’app hébergée, sans installation",
   "a5352b78d2b927b7": "Appareils sur le même réseau",
   "bcc6fe6a75afe4c6": "Appareils sur votre réseau privé",
   "ceeec3aac269c31b": "Joignable de partout",

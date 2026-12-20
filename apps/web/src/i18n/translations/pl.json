@@ -14038,7 +14038,6 @@
   "e97ae06dbdd1bb66": "Dostęp",
   "11940688ec3a7047": "Połącz",
   "f5ccb1b5c018dcf4": "Najpierw połącz się ze środowiskiem.",
-  "035b7343f23df8b2": "T3 Connect nie jest dostępne w tej kompilacji.",
   "3086b6040d9dca6a": "Co może aplikacja?",
   "b3ef59c48894e675": ["Co może ", ["app"], "?"],
   "d3be0244005cb3ff": "Uruchamia polecenia i edytuje pliki bez pytania",
@@ -14073,6 +14072,19 @@
   "8997cba2abc2b94f": "Mogą go używać tylko aplikacje, które zatwierdzisz. Możesz go wyłączyć w Ustawieniach.",
   "e0ba31a8b02bd1a8": "Włącz",
   "92fb7ae87f357ba8": "Zarządzaj tunelami",
+  "49d1d39add4e2ca7": ["Sprawdzanie ", ["environment"], "…"],
+  "dd3c89542788852b": ["Aplikacje nie mogą się stąd zalogować do ", ["environment"]],
+  "c9ca64b5c6412344": [
+    "To urządzenie łączy się z ",
+    ["environment"],
+    " tylko przez zwykłe http. Aplikacje logują się przez https albo przez localhost na tym samym komputerze."
+  ],
+  "283ec4557754c85d": [
+    "Tylko aplikacje na tym samym komputerze co ",
+    ["environment"],
+    " mogą połączyć się z tym adresem."
+  ],
+  "b30611a841c849fc": "Połączyć się mogą tylko aplikacje, które mają dostęp do tego adresu. Aplikacje działające w chmurze nie mają dostępu do adresu w twojej sieci prywatnej.",
   "f035d15b725e7af5": "Gdy aplikacja otworzy stronę logowania, wybierz, co może robić, i zatwierdź kontem T3 Connect.",
   "815797a8ec35954c": [
     "Gdy ",
@@ -17313,7 +17325,6 @@
     ]
   ],
   "e7daed778fd4247a": [["label"], ": pokaż ", ["scopes"]],
-  "04f729dd1a840032": "Nie udało się skopiować linku aplikacji hostowanej",
   "6c7942597907c88b": "Nie udało się skopiować adresu URL parowania",
   "d73be50d0ec65421": "Nie udało się skopiować kodu parowania",
   "3485db010ff57d6d": "Kopiowanie do schowka jest niedostępne",
@@ -17322,9 +17333,7 @@
   "21a479a4e2ae9e93": ["Link utworzony ", ["time"]],
   "9e63ae73ea8df3f1": "Zakresy linku parowania",
   "dbe183a9dbab32db": "Pokaż link",
-  "ed2bb78baf496744": "Link parowania aplikacji hostowanej",
   "1beaf4a85c14844b": "Kod parowania",
-  "e4492a691453dc80": "Kopiowanie do schowka jest tutaj niedostępne. Otwórz albo ręcznie skopiuj ten link aplikacji hostowanej na urządzeniu, które chcesz połączyć.",
   "433cae14fadad2c9": "Kopiowanie do schowka jest tutaj niedostępne. Otwórz albo ręcznie skopiuj ten pełny adres URL parowania na urządzeniu, które chcesz połączyć.",
   "d9f4dc4452ea2a59": "Kopiowanie do schowka jest tutaj niedostępne. Ręcznie przepisz ten kod do innego klienta.",
   "e3b779ad4005fa71": "Link parowania. Zeskanuj, aby otworzyć na innym urządzeniu",
@@ -17968,7 +17977,6 @@
       }
     ]
   ],
-  "4ee96a892dc0c0d9": "Otwiera aplikację hostowaną, bez instalacji",
   "a5352b78d2b927b7": "Urządzenia w tej samej sieci",
   "bcc6fe6a75afe4c6": "Urządzenia w Twojej sieci prywatnej",
   "ceeec3aac269c31b": "Osiągalne z dowolnego miejsca",

@@ -12965,7 +12965,6 @@
   "e97ae06dbdd1bb66": "Acesso",
   "11940688ec3a7047": "Conectar",
   "f5ccb1b5c018dcf4": "Conecte-se a um ambiente primeiro.",
-  "035b7343f23df8b2": "O T3 Connect não está disponível nesta versão.",
   "3086b6040d9dca6a": "O que o app pode fazer?",
   "b3ef59c48894e675": ["O que ", ["app"], " pode fazer?"],
   "d3be0244005cb3ff": "Executa comandos e edita arquivos sem perguntar",
@@ -13000,6 +12999,19 @@
   "8997cba2abc2b94f": "Só os apps que você aprovar podem usá-lo. Você pode desativá-lo nas Configurações.",
   "e0ba31a8b02bd1a8": "Ativar",
   "92fb7ae87f357ba8": "Gerenciar túneis",
+  "49d1d39add4e2ca7": ["Verificando ", ["environment"], "…"],
+  "dd3c89542788852b": ["Os apps não podem entrar em ", ["environment"], " a partir daqui"],
+  "c9ca64b5c6412344": [
+    "Este dispositivo só alcança ",
+    ["environment"],
+    " por http simples. Os apps entram por https ou por localhost na mesma máquina."
+  ],
+  "283ec4557754c85d": [
+    "Só apps na mesma máquina que ",
+    ["environment"],
+    " conseguem acessar este endereço."
+  ],
+  "b30611a841c849fc": "Só apps que alcançam este endereço podem se conectar. Apps que rodam na nuvem não alcançam um endereço da sua rede privada.",
   "f035d15b725e7af5": "Quando o app abrir a página de login, escolha o que ele pode fazer e aprove com sua conta do T3 Connect.",
   "815797a8ec35954c": [
     "Quando ",
@@ -15965,7 +15977,6 @@
     ]
   ],
   "e7daed778fd4247a": [["label"], ": mostrar ", ["scopes"]],
-  "04f729dd1a840032": "Não foi possível copiar o link do app hospedado",
   "6c7942597907c88b": "Não foi possível copiar a URL de pareamento",
   "d73be50d0ec65421": "Não foi possível copiar o código de pareamento",
   "3485db010ff57d6d": "Cópia para a área de transferência indisponível",
@@ -15974,9 +15985,7 @@
   "21a479a4e2ae9e93": ["Link criado às ", ["time"]],
   "9e63ae73ea8df3f1": "Escopos do link de pareamento",
   "dbe183a9dbab32db": "Mostrar link",
-  "ed2bb78baf496744": "Link de pareamento do app hospedado",
   "1beaf4a85c14844b": "Código de pareamento",
-  "e4492a691453dc80": "Não é possível copiar para a área de transferência aqui. Abra ou copie manualmente este link do app hospedado no dispositivo que você quer conectar.",
   "433cae14fadad2c9": "Não é possível copiar para a área de transferência aqui. Abra ou copie manualmente esta URL de pareamento completa no dispositivo que você quer conectar.",
   "d9f4dc4452ea2a59": "Não é possível copiar para a área de transferência aqui. Copie manualmente este código em outro cliente.",
   "e3b779ad4005fa71": "Link de pareamento. Escaneie para abrir em outro dispositivo",
@@ -16573,7 +16582,6 @@
       }
     ]
   ],
-  "4ee96a892dc0c0d9": "Abre o app hospedado, sem instalação",
   "a5352b78d2b927b7": "Dispositivos na mesma rede",
   "bcc6fe6a75afe4c6": "Dispositivos na sua rede privada",
   "ceeec3aac269c31b": "Acessível de qualquer lugar",

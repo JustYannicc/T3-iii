@@ -12730,7 +12730,6 @@
   "e97ae06dbdd1bb66": "Access",
   "11940688ec3a7047": "Connect",
   "f5ccb1b5c018dcf4": "Connect to an environment first.",
-  "035b7343f23df8b2": "T3 Connect is not available in this build.",
   "3086b6040d9dca6a": "What can the app do?",
   "b3ef59c48894e675": ["What can ", ["app"], " do?"],
   "d3be0244005cb3ff": "Runs commands and edits files without asking",
@@ -12758,6 +12757,19 @@
   "8997cba2abc2b94f": "Only apps you approve can use it. You can turn it off in Settings.",
   "e0ba31a8b02bd1a8": "Turn on",
   "92fb7ae87f357ba8": "Manage tunnels",
+  "49d1d39add4e2ca7": ["Checking ", ["environment"], "…"],
+  "dd3c89542788852b": ["Apps can't sign in to ", ["environment"], " from here"],
+  "c9ca64b5c6412344": [
+    "This device reaches ",
+    ["environment"],
+    " only over plain http. Apps sign in over https, or over localhost on the same machine."
+  ],
+  "283ec4557754c85d": [
+    "Only apps on the same machine as ",
+    ["environment"],
+    " can reach this address."
+  ],
+  "b30611a841c849fc": "Only apps that can reach this address can connect. Apps that run in the cloud can't reach an address on your private network.",
   "f035d15b725e7af5": "When the app opens the sign-in page, choose what it may do and approve with your T3 Connect account.",
   "815797a8ec35954c": [
     "When ",
@@ -15734,7 +15746,6 @@
     ]
   ],
   "e7daed778fd4247a": [["label"], ": show ", ["scopes"]],
-  "04f729dd1a840032": "Could not copy hosted app link",
   "6c7942597907c88b": "Could not copy pairing URL",
   "d73be50d0ec65421": "Could not copy pairing code",
   "3485db010ff57d6d": "Clipboard copy unavailable",
@@ -15743,9 +15754,7 @@
   "21a479a4e2ae9e93": ["Link created at ", ["time"]],
   "9e63ae73ea8df3f1": "Pairing link scopes",
   "dbe183a9dbab32db": "Show link",
-  "ed2bb78baf496744": "Hosted app pairing link",
   "1beaf4a85c14844b": "Pairing code",
-  "e4492a691453dc80": "Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.",
   "433cae14fadad2c9": "Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.",
   "d9f4dc4452ea2a59": "Clipboard copy is unavailable here. Manually copy this code into another client.",
   "e3b779ad4005fa71": "Pairing link. Scan to open on another device",
@@ -16339,7 +16348,6 @@
       }
     ]
   ],
-  "4ee96a892dc0c0d9": "Opens the hosted app, no install needed",
   "a5352b78d2b927b7": "Devices on the same network",
   "bcc6fe6a75afe4c6": "Devices on your private network",
   "ceeec3aac269c31b": "Reachable from anywhere",

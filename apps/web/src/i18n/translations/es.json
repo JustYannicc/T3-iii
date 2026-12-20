@@ -12923,7 +12923,6 @@
   "e97ae06dbdd1bb66": "Acceso",
   "11940688ec3a7047": "Conectar",
   "f5ccb1b5c018dcf4": "Conéctate primero a un entorno.",
-  "035b7343f23df8b2": "T3 Connect no está disponible en esta compilación.",
   "3086b6040d9dca6a": "¿Qué puede hacer la app?",
   "b3ef59c48894e675": ["¿Qué puede hacer ", ["app"], "?"],
   "d3be0244005cb3ff": "Ejecuta comandos y edita archivos sin preguntar",
@@ -12958,6 +12957,19 @@
   "8997cba2abc2b94f": "Solo las apps que apruebes pueden usarla. Puedes desactivarla en Ajustes.",
   "e0ba31a8b02bd1a8": "Activar",
   "92fb7ae87f357ba8": "Gestionar túneles",
+  "49d1d39add4e2ca7": ["Comprobando ", ["environment"], "…"],
+  "dd3c89542788852b": ["Las apps no pueden iniciar sesión en ", ["environment"], " desde aquí"],
+  "c9ca64b5c6412344": [
+    "Este dispositivo solo llega a ",
+    ["environment"],
+    " por http sin cifrar. Las apps inician sesión por https, o por localhost en la misma máquina."
+  ],
+  "283ec4557754c85d": [
+    "Solo las apps en la misma máquina que ",
+    ["environment"],
+    " pueden llegar a esta dirección."
+  ],
+  "b30611a841c849fc": "Solo pueden conectarse las apps que lleguen a esta dirección. Las apps que se ejecutan en la nube no pueden llegar a una dirección de tu red privada.",
   "f035d15b725e7af5": "Cuando la app abra la página de inicio de sesión, elige lo que puede hacer y apruébalo con tu cuenta de T3 Connect.",
   "815797a8ec35954c": [
     "Cuando ",
@@ -15925,7 +15937,6 @@
     ]
   ],
   "e7daed778fd4247a": [["label"], ": mostrar ", ["scopes"]],
-  "04f729dd1a840032": "No se pudo copiar el enlace de la app alojada",
   "6c7942597907c88b": "No se pudo copiar la URL de emparejamiento",
   "d73be50d0ec65421": "No se pudo copiar el código de emparejamiento",
   "3485db010ff57d6d": "No se puede copiar al portapapeles",
@@ -15934,9 +15945,7 @@
   "21a479a4e2ae9e93": ["Enlace creado a las ", ["time"]],
   "9e63ae73ea8df3f1": "Ámbitos del enlace de emparejamiento",
   "dbe183a9dbab32db": "Mostrar enlace",
-  "ed2bb78baf496744": "Enlace de emparejamiento de la app alojada",
   "1beaf4a85c14844b": "Código de emparejamiento",
-  "e4492a691453dc80": "Aquí no se puede copiar al portapapeles. Abre o copia manualmente este enlace de la app alojada en el dispositivo que quieres conectar.",
   "433cae14fadad2c9": "Aquí no se puede copiar al portapapeles. Abre o copia manualmente esta URL de emparejamiento completa en el dispositivo que quieres conectar.",
   "d9f4dc4452ea2a59": "Aquí no se puede copiar al portapapeles. Copia manualmente este código en otro cliente.",
   "e3b779ad4005fa71": "Enlace de emparejamiento. Escanéalo para abrirlo en otro dispositivo",
@@ -16533,7 +16542,6 @@
       }
     ]
   ],
-  "4ee96a892dc0c0d9": "Abre la app alojada, sin instalar nada",
   "a5352b78d2b927b7": "Dispositivos de la misma red",
   "bcc6fe6a75afe4c6": "Dispositivos de tu red privada",
   "ceeec3aac269c31b": "Accesible desde cualquier lugar",

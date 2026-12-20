@@ -1961,7 +1961,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         const target = threadChipCopyTarget(
           { environmentId: thread.environmentId, threadId: thread.id },
           thread.title,
-          undefined,
           m,
         );
         void copyThreadReference(target).then((didCopy) => {

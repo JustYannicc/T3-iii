@@ -5,6 +5,7 @@ import {
   managedCapabilityDenial,
   managedRuntimeModeDenial,
 } from "@t3tools/client-runtime/contract-labels";
+import { localEnvironmentMcpUrl } from "@t3tools/client-runtime/connection";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
@@ -28,6 +29,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { isLoopbackHostname } from "~/environments/primary/target";
 import { isElectron } from "~/env";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import {
@@ -47,7 +49,11 @@ import { mintMcpApprovalCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
-import { useEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentSessionState,
+  usePreparedConnection,
+} from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { CommandBlock } from "../CommandBlock";
@@ -59,7 +65,7 @@ import { RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
-import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
+import { afterFailedCheck, type McpGate, resolveDirectMcpGate, resolveMcpGate } from "./mcpGate";
 import { MCP_APPS, type McpApp, mcpHandoffAction, OTHER_MCP_APP_STEPS } from "./mcpApps";
 import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
@@ -70,21 +76,17 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
-        {environment !== null && hasCloudPublicConfig() ? (
-          <Wizard key={environment.environmentId} environment={environment} title={title} />
-        ) : (
+        {environment === null ? (
           <>
             <WizardHeader title={title} />
             <WizardPanel>
-              <GateMessage
-                title={
-                  environment === null
-                    ? gt`Connect to an environment first.`
-                    : gt`T3 Connect is not available in this build.`
-                }
-              />
+              <GateMessage title={gt`Connect to an environment first.`} />
             </WizardPanel>
           </>
+        ) : hasCloudPublicConfig() ? (
+          <ConnectWizard key={environment.environmentId} environment={environment} title={title} />
+        ) : (
+          <DirectWizard key={environment.environmentId} environment={environment} title={title} />
         )}
       </WizardPopup>
     </Dialog>
@@ -100,25 +102,73 @@ const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
 type Step = 0 | 1 | 2;
 type Choice = McpApp | "other";
 
+type WizardProps = {
+  readonly environment: EnvironmentPresentation;
+  readonly title: string;
+};
+
+function ConnectWizard(props: WizardProps) {
+  const gate = useGate(props.environment);
+  return (
+    <Wizard
+      {...props}
+      gate={gate.gate}
+      gateScreen={<GateScreen environment={props.environment} gate={gate} />}
+      direct={false}
+    />
+  );
+}
+
+/** Without T3 Connect, an app signs in on the environment's own address with an approval code. */
+function DirectWizard(props: WizardProps) {
+  const { environment } = props;
+  const connected = environment.connection.phase === "connected";
+  const prepared = usePreparedConnection(environment.environmentId);
+  const gate = resolveDirectMcpGate({
+    connected,
+    approvalCodes:
+      environment.serverConfig === null
+        ? undefined
+        : environment.serverConfig.environment.capabilities.mcpApprovalCodes === true,
+    mcpUrl: localEnvironmentMcpUrl({
+      entry: environment.entry,
+      connectedTarget: connected && prepared._tag === "Some" ? prepared.value.target : null,
+    }),
+  });
+  return (
+    <Wizard
+      {...props}
+      gate={gate}
+      gateScreen={<DirectGateScreen name={environment.label} gate={gate} />}
+      direct
+    />
+  );
+}
+
 function Wizard({
   environment,
   title,
-}: {
-  readonly environment: EnvironmentPresentation;
-  readonly title: string;
+  gate,
+  gateScreen,
+  direct,
+}: WizardProps & {
+  readonly gate: McpGate;
+  /** What shows until `gate` opens. */
+  readonly gateScreen: ReactNode;
+  /** Apps sign in on the environment's own address, never through T3 Connect. */
+  readonly direct: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const gate = useGate(environment);
   const levels = useGrantableLevels(environment);
   const [step, setStep] = useState<Step>(0);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
   const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
-  const open = gate.gate.kind === "open";
+  const open = gate.kind === "open";
   // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
   const hostedApproval =
-    environment.serverConfig?.environment.capabilities.mcpHostedApproval === true;
+    !direct && environment.serverConfig?.environment.capabilities.mcpHostedApproval === true;
   const steps = hostedApproval ? HOSTED_APPROVAL_STEPS : STEPS;
   const shownStep = hostedApproval && step === 2 ? 1 : step;
   const next = () => setStep(step === 0 ? (hostedApproval ? 2 : 1) : 2);
@@ -139,8 +189,8 @@ function Wizard({
         ) : null}
       </WizardHeader>
       <WizardPanel>
-        {gate.gate.kind !== "open" ? (
-          <GateScreen environment={environment} gate={gate} />
+        {gate.kind !== "open" ? (
+          gateScreen
         ) : step === 0 ? (
           <AppStep choice={choice} onChoose={setChoice} />
         ) : step === 1 ? (
@@ -169,9 +219,10 @@ function Wizard({
         ) : choice !== null && (hostedApproval || access !== null) ? (
           <ConnectStep
             environment={environment}
-            mcpUrl={gate.gate.mcpUrl}
+            mcpUrl={gate.mcpUrl}
             choice={choice}
             access={hostedApproval ? null : access}
+            direct={direct}
           />
         ) : null}
       </WizardPanel>
@@ -491,7 +542,36 @@ function GateScreen({
         </GateMessage>
       );
     }
+    case "no-sign-in-address":
     case "open":
+      return null;
+  }
+}
+
+function DirectGateScreen({ name, gate }: { readonly name: string; readonly gate: McpGate }) {
+  const gt = useGT();
+  switch (gate.kind) {
+    case "checking":
+      return (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner size="sm" tone="muted" />
+          {gt`Checking ${{ environment: name }}…`}
+        </p>
+      );
+    case "disconnected":
+      return <GateMessage title={gt`Connect to ${{ environment: name }} first.`} />;
+    case "update":
+      return <GateMessage title={gt`Update T3 Code on ${{ environment: name }}`} />;
+    case "no-sign-in-address":
+      return (
+        <GateMessage
+          title={gt`Apps can't sign in to ${{ environment: name }} from here`}
+          lines={[
+            gt`This device reaches ${{ environment: name }} only over plain http. Apps sign in over https, or over localhost on the same machine.`,
+          ]}
+        />
+      );
+    default:
       return null;
   }
 }
@@ -569,17 +649,27 @@ function ConnectStep({
   mcpUrl,
   choice,
   access,
+  direct,
 }: {
   readonly environment: EnvironmentPresentation;
   readonly mcpUrl: string;
   readonly choice: Choice;
   /** Null when the sign-in page asks for the level, so no code is needed. */
   readonly access: AuthMcpClientAccess | null;
+  readonly direct: boolean;
 }) {
   const [anotherWay, setAnotherWay] = useState(choice === "other");
   const gt = useGT();
   const m = useMessages();
   const app = choice === "other" ? null : choice;
+  // Without T3 Connect the address is the environment's own, which only some apps can reach.
+  const reach = direct ? (
+    <p className="text-xs text-muted-foreground">
+      {isLoopbackHostname(new URL(mcpUrl).hostname)
+        ? gt`Only apps on the same machine as ${{ environment: environment.label }} can reach this address.`
+        : gt`Only apps that can reach this address can connect. Apps that run in the cloud can't reach an address on your private network.`}
+    </p>
+  ) : null;
   const code =
     access === null ? (
       <p className="text-sm text-muted-foreground">
@@ -600,6 +690,7 @@ function ConnectStep({
     return (
       <section className="space-y-4">
         <CopyRow label={gt`URL`} value={mcpUrl} />
+        {reach}
         {message ? (
           <CopyRow label={gt({ context: "message to send" })`Message`} value={message} />
         ) : null}
@@ -631,6 +722,7 @@ function ConnectStep({
     <section className="space-y-4">
       <PrimaryAction app={app} mcpUrl={mcpUrl} />
       <CopyRow label={gt`URL`} value={mcpUrl} />
+      {reach}
       {code}
       <TextButton onClick={() => setAnotherWay(true)}>
         <T>Set up another way</T>

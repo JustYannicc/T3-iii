@@ -159,29 +159,35 @@ export function environmentMcpUrl(input: {
   readonly connectedTarget?: ConnectionTarget | null | undefined;
 }): string | null {
   const relayMcpUrl = input.relayHttpBaseUrl ? mcpUrlFromBase(input.relayHttpBaseUrl) : null;
-  if (relayMcpUrl !== null) return relayMcpUrl;
+  return relayMcpUrl ?? routeMcpUrls(input)[0] ?? null;
+}
+
+/** Each route's MCP address, the connected route's first. */
+function routeMcpUrls(input: {
+  readonly entry: ConnectionCatalogEntry;
+  readonly connectedTarget?: ConnectionTarget | null | undefined;
+}): ReadonlyArray<string> {
   const connectedRouteId = input.connectedTarget ? connectionRouteId(input.connectedTarget) : null;
   const routes = connectionRoutes(input.entry);
   const connectedRoute = routes.find(
     (route) => connectionRouteId(route.target) === connectedRouteId,
   );
-  for (const route of connectedRoute ? [connectedRoute, ...routes] : routes) {
+  return (connectedRoute ? [connectedRoute, ...routes] : routes).flatMap((route) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     const mcpUrl = httpBaseUrl === null ? null : mcpUrlFromBase(httpBaseUrl);
-    if (mcpUrl !== null) return mcpUrl;
-  }
-  return null;
+    return mcpUrl === null ? [] : [mcpUrl];
+  });
 }
 
 /**
- * The MCP address for the environment this app runs. Agents only sign in over https or
- * loopback, so a plain-http LAN address is not offered.
+ * The environment's MCP address on one of its own routes, the connected one first. Agents only
+ * sign in over https or loopback, so a plain-http LAN address is not offered.
  */
 export function localEnvironmentMcpUrl(input: {
   readonly entry: ConnectionCatalogEntry;
+  readonly connectedTarget?: ConnectionTarget | null | undefined;
 }): string | null {
-  const mcpUrl = environmentMcpUrl({ entry: input.entry });
-  return mcpUrl !== null && isAgentSignInMcpUrl(mcpUrl) ? mcpUrl : null;
+  return routeMcpUrls(input).find(isAgentSignInMcpUrl) ?? null;
 }
 
 function isAgentSignInMcpUrl(mcpUrl: string): boolean {

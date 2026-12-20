@@ -7,6 +7,7 @@ import { unified } from "unified";
 import type { M } from "gt-i18n";
 
 import {
+  formatCopiedThreadLink,
   formatThreadLink,
   guessThreadLinkRef,
   hostedThreadLink,
@@ -15,6 +16,7 @@ import {
   threadLinkCandidates,
   threadLinkLabelText,
   threadLinkRefs,
+  threadUri,
 } from "./threadLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
@@ -296,6 +298,18 @@ describe("hosted thread links", () => {
     for (const path of ["/api/environment", "/settings/about", "/draft/draft-1", "/a/b/c"]) {
       expect(parseThreadLinkHref(`https://t3.example.com:8443${path}`, origins)).toBeNull();
     }
+  });
+
+  it("copies a thread as its own t3-thread link, never a hosted one", () => {
+    expect(formatCopiedThreadLink(ref("env-1", "chat-1"), "Fix [login]")).toBe(
+      "[Fix \\[login\\]](t3-thread://v2/env-1/chat-1)",
+    );
+    // A Markdown destination cannot hold a space, so the id is escaped and read back decoded.
+    const spaced = ref("env-1", "chat 1");
+    const uri = threadUri(spaced);
+    expect(uri).toBe("t3-thread://v2/env-1/chat%201");
+    expect(threadLinkCandidates(parseThreadLinkHref(uri)!, local)).toContainEqual(spaced);
+    expect(threadLinkRefs(formatCopiedThreadLink(spaced), local)).toContainEqual(spaced);
   });
 
   it("escapes every id character a sentence or path could claim, and reads it back", () => {

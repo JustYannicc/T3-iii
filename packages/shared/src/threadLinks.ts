@@ -368,15 +368,26 @@ export function formatThreadLink(ref: ThreadLink, label?: string): string {
   return cleaned ? `[${cleaned}](${destination})` : `<${href}>`;
 }
 
-/** What a person copies out of T3 Code: a Markdown link that opens the thread anywhere. */
-export function formatHostedThreadLink(
-  ref: ScopedThreadRef,
-  label: string,
-  origin?: string,
-): string {
-  const href = hostedThreadLink(ref, origin);
+/**
+ * The thread's own `t3-thread://` link. T3 Code opens it in place, so copying a thread never
+ * sends anyone through a hosted app. Readers also try a thread id decoded; minted environment
+ * ids never need escaping.
+ */
+export function threadUri({ environmentId, threadId }: ScopedThreadRef): string {
+  const environment = environmentId.includes("/") || UNSAFE_HREF.test(environmentId);
+  return `${V2_PREFIX}${environment ? encodeURIComponent(environmentId) : environmentId}/${
+    UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId
+  }`;
+}
+
+/**
+ * What a person copies out of T3 Code: a Markdown link to the thread's own `t3-thread://` link,
+ * which pastes back into a composer as the thread's chip. A bare one would stay text.
+ */
+export function formatCopiedThreadLink(ref: ScopedThreadRef, label?: string): string {
+  const href = threadUri(ref);
   const cleaned = linkLabel(label);
-  return cleaned ? `[${cleaned}](${href})` : href;
+  return cleaned ? `[${cleaned}](${/[()]/.test(href) ? `<${href}>` : href})` : `<${href}>`;
 }
 
 export function hasThreadLinks(markdown: string): boolean {
