@@ -71,7 +71,8 @@ export class McpGateway extends Context.Service<
   {
     /**
      * Records the thread's upstreams and returns its tools with every server T3 holds a sign-in
-     * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
+     * for, or that settings give an OAuth client, pointed at the gateway. Off, or for another
+     * provider, the tools come back unchanged.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
     /** A server T3 itself signs in to for this thread's gateway sessions on this provider. */
@@ -166,7 +167,9 @@ const make = Effect.gen(function* () {
         continue;
       }
       candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
+      // One settings give an OAuth client is T3's to sign in: routed before that sign-in too, so
+      // the agent never gets its address or client to sign in on its own.
+      if (upstream.transport.oauth === undefined && !(yield* oauth.holdsToken(server))) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }

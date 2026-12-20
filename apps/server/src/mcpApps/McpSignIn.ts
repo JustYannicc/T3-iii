@@ -334,8 +334,12 @@ const make = Effect.gen(function* () {
           owners.set(key, { owner: "t3" });
           return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
         }
-        // T3 refused where the server sends its sign-in: nothing else may sign it in either.
-        if (started.failure.untrusted === true) {
+        // T3 refused where the server sends its sign-in, or settings give it an OAuth client and
+        // so make it T3's (McpGateway.route): nothing else may sign it in either.
+        if (
+          started.failure.untrusted === true ||
+          (target.server.transport.type === "http" && target.server.transport.oauth !== undefined)
+        ) {
           return yield* fail(input.server, started.failure.detail);
         }
         // T3 can't sign this one in; the agent's own sign-in still can, and then the server

@@ -219,6 +219,8 @@ const withHarness = <A, E>(
     readonly t3CantSignIn?: boolean;
     /** T3 refused where the server sends its sign-in. */
     readonly untrusted?: boolean;
+    /** Settings give the server an OAuth client. */
+    readonly client?: boolean;
     /** Settings no longer have the server the route was recorded for. */
     readonly removed?: boolean;
     /** The thread's session already reaches the server through the gateway. */
@@ -242,6 +244,12 @@ const withHarness = <A, E>(
 ) => {
   let releasedCount = 0;
   let holdsToken = options.routed === true;
+  const logsTransport = {
+    type: "http" as const,
+    url: "https://logs.example/mcp",
+    headers: [],
+    ...(options.client ? { oauth: { clientId: "t3-client" } } : {}),
+  };
   const calls = {
     t3Completed: [] as Array<string>,
     native: [] as Array<string>,
@@ -269,10 +277,7 @@ const withHarness = <A, E>(
     mcpServers: options.removed
       ? {}
       : {
-          logs: {
-            enabled: true,
-            transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
-          },
+          logs: { enabled: true, transport: logsTransport },
         },
   });
   const layerCore = ProviderReplayHarness.layerWithRegistry(
@@ -375,16 +380,7 @@ const withHarness = <A, E>(
         credentialId: "cred-a",
         endpoint: "http://127.0.0.1/mcp",
         authorizationHeader: "Bearer test",
-        tools: agentTools(
-          [
-            {
-              name: McpServerName.make("logs"),
-              transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
-            },
-          ],
-          [],
-          [],
-        ),
+        tools: agentTools([{ name: McpServerName.make("logs"), transport: logsTransport }], [], []),
       });
     }
     const service = yield* McpSignIn.McpSignIn;
@@ -445,6 +441,16 @@ it.effect("never falls back to the agent when T3 refused to trust the sign-in se
     Effect.gen(function* () {
       const error = yield* Effect.flip(service.start(input));
       assert.include(error.detail, "doesn't trust");
+      assert.deepStrictEqual(calls.native, []);
+    }),
+  ),
+);
+
+it.effect("never falls back to the agent for a server settings give an OAuth client", () =>
+  withHarness({ enabled: true, t3CantSignIn: true, client: true }, ({ service, calls }) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(service.start(input));
+      assert.include(error.detail, "doesn't offer");
       assert.deepStrictEqual(calls.native, []);
     }),
   ),

@@ -476,7 +476,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
       for (const secret of ["first", "client-secret", upstream.base, "X-Team"]) {
         assert.notInclude(config, secret);
       }
-      // Servers T3 holds no sign-in for keep their own; stdio servers stay direct.
+      // Servers with neither a T3 sign-in nor an OAuth client keep their own; stdio stays direct.
       const docs = tools.servers.find((server) => server.name === "docs")?.transport;
       assert.strictEqual(docs?.type === "http" ? docs.url : undefined, `${upstream.base}/mcp`);
       assert.strictEqual(
@@ -484,8 +484,9 @@ it.live("points every agent at the gateway while Labs is on", () =>
         "stdio",
       );
     }
-    // A server T3 hasn't signed in to keeps its client, but never the secret from settings.
-    const unrouted = yield* gateway.route({
+    // One settings give an OAuth client goes through T3 before its sign-in too, so the agent
+    // never gets the address or client to sign in on its own.
+    const unsigned = yield* gateway.route({
       enabled: true,
       providerInstanceId: claude,
       threadId: threadB,
@@ -507,8 +508,13 @@ it.live("points every agent at the gateway while Labs is on", () =>
         [],
       ),
     });
-    assert.notInclude(JSON.stringify(unrouted), "mail-secret");
-    // Nor one T3 can't relay at all, such as plain HTTP off this machine.
+    assert.deepStrictEqual(unsigned.servers[0]?.transport, {
+      type: "http",
+      url: "http://127.0.0.1:3773/mcp/up/mail",
+      headers: [{ name: "Authorization", value: "Bearer session-b", sensitive: true }],
+    });
+    // One T3 can't relay at all, such as plain HTTP off this machine, keeps its client, but never
+    // the secret from settings.
     const unrelayable = yield* gateway.route({
       enabled: true,
       providerInstanceId: claude,
@@ -532,7 +538,7 @@ it.live("points every agent at the gateway while Labs is on", () =>
       ),
     });
     assert.notInclude(JSON.stringify(unrelayable), "plain-secret");
-    assert.include(JSON.stringify(unrouted), '"clientId":"mine"');
+    assert.include(JSON.stringify(unrelayable), '"clientId":"mine"');
     assert.include(JSON.stringify(yield* route(false)), upstream.base);
   }).pipe(Effect.scoped),
 );
