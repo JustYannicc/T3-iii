@@ -8152,6 +8152,7 @@
     ["host"],
     ". Zastąp ten host, aby połączyć się z innym."
   ],
+  "024650cc2c35b872": "To host, który udostępnia tę stronę. Zamiast tego wybierz go w sekcji Inne zapisane hosty.",
   "8f64339e3a21c3a1": "To urządzenie łączy się tylko z hostem sparowanym z nim bezpośrednio. Sparuj host ponownie.",
   "dbd54874f8c4c135": "Kolejność tras musi wymieniać każdą zapisaną trasę raz.",
   "35ae3cbd471897be": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem bearer."],

@@ -390,15 +390,25 @@ export const make = Effect.gen(function* () {
     if (Option.getOrUndefined(bound) !== environmentId) return undefined;
     return platformIds.has(environmentId) ? entry : directPairingEntry(entry);
   };
-  /** What a live supervisor holds for `entry`: its narrowed form under a single-host policy. */
-  const leaseEntry = Effect.fn("EnvironmentRegistry.leaseEntry", { attributes: routineSpan })(
-    function* (entry: ConnectionCatalogEntry) {
-      const shown = shownEntry(
-        entry,
+  /**
+   * The live supervisor for `next`, with the narrowed entry it should hold. A host the single-host
+   * policy now holds off loses its supervisor here, whatever raced with the binding change.
+   */
+  const liveLease = Effect.fn("EnvironmentRegistry.liveLease", { attributes: routineSpan })(
+    function* (environmentId: EnvironmentId, next: ConnectionCatalogEntry) {
+      const nextLeaseEntry = shownEntry(
+        next,
         yield* SubscriptionRef.get(hostBinding),
         yield* Ref.get(platformEnvironmentIds),
       );
-      return shown ?? entry;
+      const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+      if (lease !== undefined && nextLeaseEntry === undefined) {
+        yield* closeServiceScope(environmentId);
+        return { lease: undefined, nextLeaseEntry };
+      }
+      return lease === undefined
+        ? { lease: undefined, nextLeaseEntry }
+        : { lease, nextLeaseEntry: nextLeaseEntry ?? next };
     },
   );
   const publishLock = yield* Semaphore.make(1);
@@ -842,6 +852,19 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     options?: { readonly replaceHost?: boolean },
   ) {
+    // The page's own host is never paired; a code redeemed for it would bind nothing.
+    if (
+      hostBindingStore !== undefined &&
+      (yield* Ref.get(platformEnvironmentIds)).has(environmentId) &&
+      Option.getOrUndefined(yield* SubscriptionRef.get(hostBinding)) !== environmentId
+    ) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(
+          msg("This is the host that serves this page. Pick it under Other saved hosts instead."),
+        ),
+      });
+    }
     yield* hostBindingConflict(environmentId, options);
   });
 
@@ -1390,8 +1413,7 @@ export const make = Effect.gen(function* () {
           yield* profiles.put(profile);
         }
         yield* registrations.setRoutes(input.environmentId, persistedRoutes(next));
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(input.environmentId);
-        const nextLeaseEntry = yield* leaseEntry(next);
+        const { lease, nextLeaseEntry } = yield* liveLease(input.environmentId, next);
         if (lease !== undefined) {
           yield* lease.supervisor.updateEntry?.(nextLeaseEntry) ?? Effect.void;
           yield* SubscriptionRef.update(serviceScopes, (current) =>
@@ -1483,8 +1505,7 @@ export const make = Effect.gen(function* () {
           yield* registrations.setRoutes(environmentId, persistedRoutes(next));
         }
         // The live service keeps running: only the labels changed.
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
-        const nextLeaseEntry = yield* leaseEntry(next);
+        const { lease, nextLeaseEntry } = yield* liveLease(environmentId, next);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) =>
             new Map(current).set(environmentId, { ...lease, entry: nextLeaseEntry }),
@@ -1561,8 +1582,7 @@ export const make = Effect.gen(function* () {
         const next: ConnectionCatalogEntry = { ...(retryUnsupported ? rest : entry), enabled };
         // Update the lease in place so the supervisor keeps its generation and
         // durable streams; `installEntryLocked` would tear it down instead.
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
-        const nextLeaseEntry = yield* leaseEntry(next);
+        const { lease, nextLeaseEntry } = yield* liveLease(environmentId, next);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) => {
             const nextScopes = new Map(current);
@@ -1577,7 +1597,7 @@ export const make = Effect.gen(function* () {
         });
         if (lease !== undefined) {
           yield* enabled ? lease.supervisor.connect : lease.supervisor.disconnect;
-        } else if (enabled) {
+        } else if (enabled && nextLeaseEntry !== undefined) {
           yield* createServiceScope(nextLeaseEntry);
         }
         // The supervisor only owns the RPC session. A managed SSH backend and
@@ -1614,8 +1634,7 @@ export const make = Effect.gen(function* () {
         });
         const { pinned: _previousPinned, ...rest } = entry;
         const next: ConnectionCatalogEntry = pinned ? { ...rest, pinned: true } : rest;
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
-        const nextLeaseEntry = yield* leaseEntry(next);
+        const { lease, nextLeaseEntry } = yield* liveLease(environmentId, next);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) => {
             const nextScopes = new Map(current);
@@ -1694,8 +1713,7 @@ export const make = Effect.gen(function* () {
                 unsupportedReason: error.message,
                 ...(error.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
               };
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
-        const nextLeaseEntry = yield* leaseEntry(next);
+        const { lease, nextLeaseEntry } = yield* liveLease(environmentId, next);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) =>
             new Map(current).set(environmentId, { ...lease, entry: nextLeaseEntry }),

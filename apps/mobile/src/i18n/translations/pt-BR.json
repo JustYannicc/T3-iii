@@ -7411,6 +7411,7 @@
     ["host"],
     ". Substitua esse host para se conectar a outro."
   ],
+  "024650cc2c35b872": "Este é o host que serve esta página. Escolha-o em Outros hosts salvos.",
   "8f64339e3a21c3a1": "Este dispositivo só se conecta a um host pareado diretamente com ele. Pareie o host novamente.",
   "dbd54874f8c4c135": "A ordem das rotas precisa listar cada rota salva uma vez.",
   "35ae3cbd471897be": ["O perfil de conexão ", ["connectionId"], " não é uma conexão bearer."],

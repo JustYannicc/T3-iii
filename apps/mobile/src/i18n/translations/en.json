@@ -7307,6 +7307,7 @@
     ["host"],
     ". Replace that host to connect to a different one."
   ],
+  "024650cc2c35b872": "This is the host that serves this page. Pick it under Other saved hosts instead.",
   "8f64339e3a21c3a1": "This device connects only to a host it paired with directly. Pair the host again.",
   "dbd54874f8c4c135": "The route order must list every saved route once.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],

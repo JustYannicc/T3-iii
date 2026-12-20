@@ -2,7 +2,9 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusText } from "@t3tools/client-runtime/connection";
+import * as Option from "effect/Option";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -38,10 +40,22 @@ const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
+  const bound = useAtomValue(environmentCatalog.hostBindingValueAtom);
+  const held = useAtomValue(environmentCatalog.heldEntriesValueAtom);
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
+  }
+  // The bound host is gone, or the page's own host is held because the binding cannot be read:
+  // nothing will connect until the user pairs or picks a host.
+  if (
+    isReady &&
+    environments.length === 0 &&
+    (Option.isSome(bound) ||
+      [...held.values()].some((entry) => entry.target._tag === "PrimaryConnectionTarget"))
+  ) {
+    return <HostedEmptyState />;
   }
 
   return <IndexDraftLanding />;
@@ -160,7 +174,10 @@ function IndexDraftLanding() {
   // An unreachable host must say so; an empty workspace cannot be proven while it is away.
   const unreachable = environments.find(
     (environment) =>
-      environment.connection.phase !== "connected" && environment.connection.phase !== "connecting",
+      environment.connection.phase !== "connected" &&
+      environment.connection.phase !== "connecting" &&
+      // Every supervisor starts here; a host the user switched off is not a disconnection.
+      environment.connection.phase !== "available",
   );
   if (unreachable !== undefined) return <HostDisconnectedState environment={unreachable} />;
   return bootstrapped ? <NoProjectsHero /> : null;

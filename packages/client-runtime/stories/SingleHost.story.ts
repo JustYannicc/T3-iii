@@ -9,6 +9,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { BearerConnectionCredential, BearerConnectionProfile } from "../src/connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
 import { ConnectionHostPolicy, type HostBindingStore } from "../src/connection/singleHost.ts";
+import { ConnectionPersistenceError } from "../src/platform/persistence.ts";
 import type { InMemoryStorage } from "../testkit/FakePlatform.ts";
 import type { ClientStoryState, HostRef } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -301,6 +302,64 @@ describe("Spec: Single-host clients", () => {
         );
         expect(state.host(paired).sockets).toHaveLength(0);
       }),
+    );
+  });
+
+  it.effect("holds the page's own host while a paired host is bound", () => {
+    const page = define("env-page", "Page host");
+    const paired = define("env-paired", "Paired");
+    const binding = makeBindingStore();
+    return Story.make({
+      name: "single-host-page-host-held",
+      hosts: [page, paired],
+      extraLayer: binding.layer,
+    })(
+      Story.Client.pair(paired),
+      Story.Client.awaitConnected(paired),
+      Story.Client.setPlatformPrimary(page),
+      Story.settle(),
+      expectView({ visible: [paired], held: [page], bound: paired }),
+      expectUntouched([page]),
+      expectBlocked(
+        "pairing the page's own host is refused before its code is spent",
+        (state) =>
+          state.onboarding().registerPairing({
+            host: page.options.httpBaseUrl,
+            pairingCode: "c",
+            replaceHost: true,
+          }),
+        { _tag: "ConnectionBlockedError", reason: "configuration" },
+      ),
+      Story.do("page host's code stays unspent", (state) => {
+        expect(state.host(page).httpRequests.map((r) => r.pathname)).not.toContain("/oauth/token");
+      }),
+      Story.do("pick the page's own host", (state) =>
+        state.registry().selectHost(page.environmentId),
+      ),
+      Story.Client.awaitConnected(page),
+      expectView({ visible: [page], held: [paired], bound: page }),
+    );
+  });
+
+  it.effect("an unreadable binding connects nothing, not even the page's own host", () => {
+    const page = define("env-page", "Page host");
+    const direct = define("env-direct", "Direct");
+    const unreadable: HostBindingStore = {
+      load: Effect.fail(
+        new ConnectionPersistenceError({ operation: "list-targets", message: "unreadable" }),
+      ),
+      save: () => Effect.void,
+    };
+    return Story.make({
+      name: "single-host-unreadable-binding",
+      hosts: [page, direct],
+      extraLayer: Layer.succeed(ConnectionHostPolicy, { _tag: "SingleHost", binding: unreadable }),
+      seedStorage: (storage) => seedBearer(storage, direct),
+    })(
+      Story.Client.setPlatformPrimary(page),
+      Story.settle(),
+      expectView({ visible: [], held: [direct, page], bound: null }),
+      expectUntouched([page, direct]),
     );
   });
 });

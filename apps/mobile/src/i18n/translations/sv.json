@@ -7386,6 +7386,7 @@
     ["host"],
     ". Ersätt den värden för att ansluta till en annan."
   ],
+  "024650cc2c35b872": "Det här är värden som serverar den här sidan. Välj den under Andra sparade värdar i stället.",
   "8f64339e3a21c3a1": "Den här enheten ansluter bara till en värd som den har parkopplats med direkt. Parkoppla värden igen.",
   "dbd54874f8c4c135": "Ruttordningen måste ta med varje sparad rutt en gång.",
   "35ae3cbd471897be": ["Anslutningsprofilen ", ["connectionId"], " är ingen bearer-anslutning."],

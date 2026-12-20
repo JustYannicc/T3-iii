@@ -7422,6 +7422,7 @@
     ["host"],
     ". Ersetze diesen Host, um dich mit einem anderen zu verbinden."
   ],
+  "024650cc2c35b872": "Das ist der Host, der diese Seite bereitstellt. Wähle ihn stattdessen unter Andere gespeicherte Hosts aus.",
   "8f64339e3a21c3a1": "Dieses Gerät verbindet sich nur mit einem Host, mit dem es direkt gekoppelt ist. Kopple den Host erneut.",
   "dbd54874f8c4c135": "Die Routenreihenfolge muss jede gespeicherte Route genau einmal enthalten.",
   "35ae3cbd471897be": ["Verbindungsprofil ", ["connectionId"], " ist keine Bearer-Verbindung."],
