@@ -7,7 +7,9 @@ import {
   type SecretReference,
   type ServerSettings,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
@@ -175,4 +177,48 @@ describe("SecretResolver", () => {
       assert.strictEqual(reads.length, 0);
     }).pipe(Effect.provide(resolverLayer(driver, () => providers)));
   });
+  it.effect("a read waiting behind another uses the provider's config as of its turn", () =>
+    Effect.gen(function* () {
+      const firstEntered = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      const secondPlanned = yield* Deferred.make<void>();
+      let account = "a";
+      let firstInDriver = false;
+      const { driver } = fakeDriver(
+        (reader) => `sk-${reader}`,
+        () =>
+          firstInDriver
+            ? Effect.void
+            : Effect.gen(function* () {
+                firstInDriver = true;
+                yield* Deferred.succeed(firstEntered, undefined);
+                yield* Deferred.await(releaseFirst);
+              }),
+      );
+      const layer = SecretResolver.layer({
+        drivers: [driver],
+        secretProviders: Effect.suspend(() => {
+          const providers = { [personal]: fake(account) };
+          return firstInDriver
+            ? Deferred.succeed(secondPlanned, undefined).pipe(Effect.as(providers))
+            : Effect.succeed(providers);
+        }),
+      }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+      yield* Effect.gen(function* () {
+        const resolver = yield* SecretResolver.SecretResolver;
+        const token = ref("fake://openai");
+        const first = yield* Effect.forkChild(resolver.read([token]));
+        yield* Deferred.await(firstEntered);
+        const second = yield* Effect.forkChild(resolver.read([token]));
+        yield* Deferred.await(secondPlanned);
+        // Lets the second read go on from its plan to wait for the first one's lock.
+        yield* Effect.yieldNow;
+        // The account switches while the second read waits for the first.
+        account = "b";
+        yield* Deferred.succeed(releaseFirst, undefined);
+        assert.deepStrictEqual(yield* Fiber.join(first), ["sk-a"]);
+        assert.deepStrictEqual(yield* Fiber.join(second), ["sk-b"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

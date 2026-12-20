@@ -26,7 +26,9 @@ import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
@@ -132,6 +134,8 @@ const withService = <A, E>(
     readonly directory?: string;
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
+    /** The first record command signals this, then never finishes, like a server killed mid-answer. */
+    readonly hungRecord?: Deferred.Deferred<void>;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
   } = {},
 ) =>
@@ -142,6 +146,7 @@ const withService = <A, E>(
       options.directory ?? (yield* fs.makeTempDirectoryScoped({ prefix: "secret-store-test-" }));
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
     let failedRecords = options.failedRecords ?? 0;
+    let hungRecord = options.hungRecord;
     const requestThreadId = options.threadId ?? threadId;
 
     const layerServerConfig = Layer.effect(
@@ -176,6 +181,11 @@ const withService = <A, E>(
         ThreadManagementService.ThreadManagementService.of({
           ...real,
           dispatch: (command) => {
+            if (command.type === "secret_request.record" && hungRecord !== undefined) {
+              const entered = hungRecord;
+              hungRecord = undefined;
+              return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
+            }
             if (command.type === "secret_request.record" && failedRecords > 0) {
               failedRecords -= 1;
               return Effect.fail(
@@ -527,6 +537,55 @@ it.effect("declining stores nothing, and a request is answered once", () =>
       assert.deepEqual(yield* storedValues, []);
     }),
   ),
+);
+
+it.effect(
+  "an answer cut off before it was recorded is replaced by the retry, or by a decline",
+  () =>
+    Effect.gen(function* () {
+      const hungRetry = yield* Deferred.make<void>();
+      yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            const fiber = yield* Effect.forkChild(
+              service.answer({
+                threadId,
+                turnItemId,
+                answer: { type: "save", secret: "ghp_stale" },
+              }),
+            );
+            yield* Deferred.await(hungRetry);
+            yield* Fiber.interrupt(fiber);
+            yield* service.answer({
+              threadId,
+              turnItemId,
+              answer: { type: "save", secret: "ghp_new" },
+            });
+            const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+            assert.equal(yield* service.consume({ ref, projectId }), "ghp_new");
+          }),
+        { hungRecord: hungRetry },
+      );
+      const hungDecline = yield* Deferred.make<void>();
+      yield* withService(
+        ({ service, storedValues }) =>
+          Effect.gen(function* () {
+            const fiber = yield* Effect.forkChild(
+              service.answer({
+                threadId,
+                turnItemId,
+                answer: { type: "save", secret: "ghp_stale" },
+              }),
+            );
+            yield* Deferred.await(hungDecline);
+            yield* Fiber.interrupt(fiber);
+            yield* service.answer({ threadId, turnItemId, answer: { type: "decline" } });
+            assert.deepEqual(yield* storedValues, []);
+            assert.isTrue(Option.isNone(yield* service.savedRef({ threadId, turnItemId })));
+          }),
+        { hungRecord: hungDecline },
+      );
+    }),
 );
 
 it.effect("traces and counts a saved answer without ever recording the value", () =>
