@@ -76,7 +76,7 @@ Set `"enabled": false` on a server to switch it off without removing it. The nam
 These servers come on top of the ones each agent loads from its own config, which T3 Code never
 edits. Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Kiro and Antigravity) get
 them. An ACP agent that doesn't support URL servers gets only the command ones, plus the servers
-T3 Code signed in to through the MCP gateway. OpenCode 1.x gets
+T3 Code signs in to through the MCP gateway. OpenCode 1.x gets
 them only when T3 Code starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.
 

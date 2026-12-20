@@ -229,6 +229,8 @@ const withHarness = <A, E>(
     readonly unrouted?: boolean;
     /** The provider can't connect a server again in its live session. */
     readonly noReconnect?: boolean;
+    /** The provider has no MCP sign-in of its own, so only Settings signs its servers in. */
+    readonly noMcpSignIn?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
   },
@@ -284,7 +286,7 @@ const withHarness = <A, E>(
     { name: "mcp-sign-in" },
     ProviderAdapterRegistry.layerFromAdapters([
       makeSessionAdapter({
-        mcpSignIn,
+        ...(options.noMcpSignIn ? {} : { mcpSignIn }),
         onRelease: () => {
           releasedCount += 1;
         },
@@ -484,6 +486,19 @@ it.effect("checks the server against current settings, and spares a session alre
         yield* service.complete({ ...input, callbackUrl });
         assert.strictEqual(calls.released(), 1);
       }),
+    );
+
+    // As does one with no sign-in of its own, signed in from Settings.
+    yield* withHarness(
+      { enabled: true, routed: true, client: true, noMcpSignIn: true },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          const logs = { server: McpServerName.make("logs") };
+          yield* service.gatewaySignInStart(logs);
+          yield* service.gatewaySignInComplete({ ...logs, callbackUrl });
+          assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+          assert.strictEqual(calls.released(), 1);
+        }),
     );
   }),
 );

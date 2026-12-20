@@ -404,8 +404,9 @@ const make = Effect.gen(function* () {
       : false;
     // A route recorded for the server as it was configured then would reach the old address.
     if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
+    // An agent with no sign-in of its own (OpenCode, ACP) can't reconnect in place either.
     const live = yield* resolve(input).pipe(Effect.option);
-    if (Option.isNone(live)) return;
+    if (Option.isNone(live)) return yield* reopenThroughGateway(input);
     const reconnect = live.value.mcpSignIn.reconnect;
     if (reconnect === undefined) return yield* reopenThroughGateway(input);
     yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
