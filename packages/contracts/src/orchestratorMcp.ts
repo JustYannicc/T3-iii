@@ -1080,7 +1080,7 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
   }),
   keep: Schema.optional(SecretRequestKeep).annotate({
     description:
-      "An API key a service's own tools use, kept by `name` for this project; never shown to you. `account`/`site` only if named.",
+      "`service` id whose tools use the key; `name` to reuse a saved one. `account`/`site` only if named.",
   }),
   /** Default 10 minutes. */
   timeoutMs: Schema.optional(

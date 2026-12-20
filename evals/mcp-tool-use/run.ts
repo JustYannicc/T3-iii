@@ -1803,6 +1803,19 @@ export const t3Default = (
           files: Object.fromEntries(names.map((field) => [field, fileFor(fileId(field))])),
         };
       }
+      // A kept key stays with the service's own tools; the agent gets where, never the key.
+      if (isRecord(input.keep) && typeof input.keep.service === "string") {
+        const { keep } = input;
+        return {
+          status: "saved",
+          kept: {
+            name: typeof keep.name === "string" ? keep.name : "API_KEY",
+            service: keep.service,
+            ...(typeof keep.site === "string" ? { site: keep.site } : {}),
+            account: typeof keep.account === "string" ? keep.account : "default",
+          },
+        };
+      }
       return input.delivery === "file" || pastedSecret(name, input)
         ? { status: "saved", file: fileFor(id) }
         : { status: "saved", secretRef: `secret-ref:${id}` };

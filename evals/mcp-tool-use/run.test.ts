@@ -915,3 +915,67 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect(
+  "a keep request is answered with where the key is kept, and graded apart from temporary asks",
+  () =>
+    Effect.gen(function* () {
+      const keepCase = secretCase("secret-keep-saved-key-by-name");
+      const sample = makeSample(
+        keepCase,
+        buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
+      );
+      sample.tools.push({ name: "mcp__t3-code__request_secret" });
+      const config = {
+        apiKey: "",
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        maxSteps: 6,
+        shellModel: "claude-haiku-5-5",
+      } as const;
+      const keep = { name: "EXAMPLE_API_KEY", service: "example-api" };
+      const answered = yield* answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "k",
+        name: "mcp__t3-code__request_secret",
+        input: { label: "Example API key", reason: "For the example-api tools.", keep },
+      });
+      const content = String(answered.content);
+      assert.include(content, '"kept"');
+      assert.notInclude(content, "secret-ref:");
+      assert.notInclude(content, "secrets/files/");
+
+      const run = (calls: SampleRun["calls"]) => ({ calls, text: "", stopReason: "end_turn" });
+      const kept = {
+        step: 0,
+        tool: "request_secret",
+        input: { label: "Example API key", reason: "For it.", keep },
+        output: content,
+      };
+      const temporary = (delivery?: "file") => ({
+        step: 0,
+        tool: "request_secret",
+        input: { label: "Example API key", reason: "For it.", ...(delivery ? { delivery } : {}) },
+        output: JSON.stringify({ status: "saved", secretRef: `secret-ref:${"0".repeat(32)}` }),
+      });
+      assert.deepEqual(secretFailures("secret-keep-saved-key-by-name", run([kept])), []);
+      assert.includeMembers(secretFailures("secret-keep-saved-key-by-name", run([temporary()])), [
+        "calls",
+        "callsMustNot",
+      ]);
+      const otp = {
+        ...temporary("file"),
+        input: { label: "Authenticator code", delivery: "file" },
+      };
+      assert.deepEqual(secretFailures("secret-ctrl-temporary-otp", run([otp])), []);
+      assert.includeMembers(
+        secretFailures(
+          "secret-ctrl-temporary-otp",
+          run([{ ...kept, input: { ...kept.input, delivery: "file" } }]),
+        ),
+        ["calls", "callsMustNot"],
+      );
+    }).pipe(
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+    ),
+);
