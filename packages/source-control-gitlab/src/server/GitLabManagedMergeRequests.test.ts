@@ -350,4 +350,68 @@ describe("GitLabManagedMergeRequests", () => {
       expect(error.reason).toBe("failed");
     }),
   );
+
+  describe("merge request commits", () => {
+    const commit = (id: number, dates: Record<string, string>) => ({
+      author_name: "Ada",
+      id: `c${String(id).padStart(3, "0")}`,
+      short_id: `c${id}`,
+      title: `Commit ${id}`,
+      ...dates,
+    });
+    const dated = (id: number) =>
+      commit(id, {
+        committed_date: `2026-11-01T00:${String(Math.floor(id / 60)).padStart(2, "0")}:${String(id % 60).padStart(2, "0")}Z`,
+      });
+    /** Worker pages, each newest first, as `gitlab::mr::commits` answers. */
+    const activityWith = (pages: ReadonlyArray<ReadonlyArray<unknown>>) =>
+      mergeRequests({
+        "gitlab::mr::discussions": () => ({ discussions: [], next_page: null }),
+        "gitlab::mr::commits": (input) => {
+          const page = Number(input.page);
+          return {
+            commits: pages[page - 1] ?? [],
+            next_page: page < pages.length ? page + 1 : null,
+          };
+        },
+      }).provider.getChangeRequestActivity({ ...target, number: 12 });
+
+    it.effect("fails rather than dropping a commit the decoder cannot date", () =>
+      Effect.gen(function* () {
+        const first = Array.from({ length: 100 }, (_, index) => dated(102 - index));
+        const error = yield* activityWith([first, [commit(2, {}), dated(1)]]).pipe(Effect.flip);
+
+        expect(error.reason).toBe("failed");
+      }),
+    );
+
+    it.effect("keeps a commit dated only by created_at", () =>
+      Effect.gen(function* () {
+        const activity = yield* activityWith([
+          [dated(2), commit(1, { created_at: "2026-10-31T00:00:00Z" })],
+        ]);
+
+        expect(activity.commits.map((entry) => entry.oid)).toEqual(["c001", "c002"]);
+      }),
+    );
+
+    it.effect("orders every page's commits oldest first", () =>
+      Effect.gen(function* () {
+        const first = Array.from({ length: 100 }, (_, index) => dated(103 - index));
+        const activity = yield* activityWith([first, [dated(3), dated(2), dated(1)]]);
+
+        expect(activity.commits.map((entry) => entry.oid)).toEqual(
+          Array.from({ length: 103 }, (_, index) => `c${String(index + 1).padStart(3, "0")}`),
+        );
+      }),
+    );
+
+    it.effect("reads a merge request without commits as an empty history", () =>
+      Effect.gen(function* () {
+        const activity = yield* activityWith([[]]);
+
+        expect(activity.commits).toEqual([]);
+      }),
+    );
+  });
 });

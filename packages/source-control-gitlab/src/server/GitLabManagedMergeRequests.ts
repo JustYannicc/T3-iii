@@ -136,7 +136,18 @@ export function makeGitLabManagedMergeRequests({
           ? Effect.fail(
               new ManagedForgeReadError({ functionId: "gitlab::mr::commits", reason: "withheld" }),
             )
-          : viaGlabDecoder("gitlab::mr::commits", rows, decodeCommitsJson),
+          : viaGlabDecoder("gitlab::mr::commits", rows, decodeCommitsJson).pipe(
+              // The `glab` decoder skips a commit it cannot date or decode; a worker that sends
+              // one must not lose it from the history without a word.
+              Effect.filterOrFail(
+                (decoded) => decoded.length === rows.length,
+                () =>
+                  new ManagedForgeReadError({
+                    functionId: "gitlab::mr::commits",
+                    reason: "failed",
+                  }),
+              ),
+            ),
       ),
     );
 
