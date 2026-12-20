@@ -78,10 +78,12 @@ const withoutPresentation = ({
   displayName: _displayName,
   accentColor: _accentColor,
   usageAccess: _usageAccess,
+  usageLimits: _usageLimits,
   ...runtime
 }: ProviderInstanceConfig) => runtime;
 
-// Labels and the usage access grant must not stop the instance's sessions; drivers read the grant live.
+// Labels, the usage access grant and the usage limits opt-in must not stop the instance's
+// sessions; drivers read the grant live, and only usage limit sources read the opt-in.
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
 

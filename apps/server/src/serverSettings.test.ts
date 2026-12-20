@@ -39,6 +39,7 @@ import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import { usageLimitSourceEntries } from "./usage/iiiLimitsSource.ts";
 
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 // Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
@@ -2027,6 +2028,47 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             }),
           ),
         ),
+    );
+
+    it.effect("keeps the iii opt-in of an instance the policy locks, so its source derives", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const instanceId = ProviderInstanceId.make("work_claude");
+        const settings = yield* service.getSettings;
+        assert.equal(settings.providerInstances[instanceId]?.usageLimits, "iii");
+        assert.deepEqual(
+          usageLimitSourceEntries(settings).map(([id, config]) => ({
+            id: String(id),
+            instanceId: config.providerInstanceId,
+          })),
+          [{ id: "instance:work_claude", instanceId }],
+        );
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "providerInstances.work_claude": {
+                value: {
+                  driver: "claudeAgent",
+                  usageLimits: "iii",
+                  environment: [
+                    { name: "ANTHROPIC_BASE_URL", value: "https://door.example" },
+                    {
+                      name: "ANTHROPIC_AUTH_TOKEN",
+                      sensitive: true,
+                      value: "",
+                      secret: { provider: "vault", reference: "op://Team/Gateway/key" },
+                    },
+                  ],
+                },
+                locked: true,
+              },
+            },
+          }),
+        ),
+      ),
     );
 
     it.effect("lowers default runtime modes above the ceiling without rewriting them", () =>

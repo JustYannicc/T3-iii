@@ -36,13 +36,16 @@ import * as Settings from "../serverSettings.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 import {
   iiiSourceConfigs,
+  isDerivedIiiSource,
   isIiiSource,
   makeIiiLimitsSource,
   makeIiiRecovery,
+  usageLimitSourceEntries,
   type IiiBoundReading,
   type IiiBackoff,
   type IiiRecoveryInput,
   type IiiTurnStart,
+  type SourceConfig,
 } from "./iiiLimitsSource.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
@@ -171,7 +174,8 @@ function samePlainValue(left: unknown, right: unknown): boolean {
 function watchedUsageLimitSettings(
   settings: Pick<ServerSettings, "usageLimitSources" | "secretProviders" | "providerInstances">,
 ) {
-  // An iii source reads with its instance's key, so that instance's edits must re-read it.
+  // An iii source reads with its instance's key, so that instance's edits must re-read it. A
+  // derived source comes and goes with its instance's opt-in, which this also watches.
   const bound = new Set(
     iiiSourceConfigs(settings).flatMap(([, config]) =>
       config.providerInstanceId ? [config.providerInstanceId] : [],
@@ -232,10 +236,15 @@ export const make = Effect.gen(function* () {
 
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
     id: UsageLimitSourceId,
-    config: UsageLimitSourceConfig,
+    config: SourceConfig,
     options?: { readonly retry?: IiiBackoff },
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    // Read with the instance's key, so like a configured iii source it names no shared endpoint.
+    if (isDerivedIiiSource(config)) {
+      const base = { id, kind: config.kind, label: config.label, checkedAt } as const;
+      return yield* iii.read(id, config, base, options);
+    }
     const url = URL.parse(config.url);
     const base = {
       id,
@@ -323,9 +332,7 @@ export const make = Effect.gen(function* () {
       const settings = yield* settingsService.getSettings.pipe(
         Effect.orElseSucceed((): ServerSettings | null => null),
       );
-      const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
-        ([, config]) => config.enabled,
-      );
+      const entries = usageLimitSourceEntries(settings);
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const snapshots = yield* Effect.forEach(
@@ -337,7 +344,7 @@ export const make = Effect.gen(function* () {
               : undefined;
           return last && now - Date.parse(last.checkedAt) < HUB_AUTOMATIC_READ_INTERVAL_MS
             ? Effect.succeed(last)
-            : readSource(id as UsageLimitSourceId, config);
+            : readSource(id, config);
         },
         { concurrency: "unbounded" },
       );
@@ -353,14 +360,16 @@ export const make = Effect.gen(function* () {
   // Background controls still apply, and a source edited or removed since is not read for it.
   const retryIiiSource: (
     id: UsageLimitSourceId,
-    config: UsageLimitSourceConfig,
+    config: SourceConfig,
     scheduledFor: IiiBackoff,
   ) => Effect.Effect<void> = Effect.fn("UsageLimitSources.retryIiiSource")(
-    function* (id: UsageLimitSourceId, config: UsageLimitSourceConfig, scheduledFor: IiiBackoff) {
+    function* (id: UsageLimitSourceId, config: SourceConfig, scheduledFor: IiiBackoff) {
       if (!(yield* backgroundPolicy.shouldRunScopeWork({ type: "provider-status" }))) return;
       const settings = yield* settingsService.getSettings;
-      const current = settings.usageLimitSources[id];
-      if (!current?.enabled || !samePlainValue(current, config)) return;
+      const current = usageLimitSourceEntries(settings).find(
+        ([candidate]) => candidate === id,
+      )?.[1];
+      if (!current || !samePlainValue(current, config)) return;
       const snapshot = yield* readSource(id, current, { retry: scheduledFor });
       const previous = yield* Ref.get(stateRef);
       yield* publish(previous.map((source) => (source.id === id ? snapshot : source)));

@@ -460,6 +460,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
 
       yield* mutator.reconcile({ [instanceId]: { ...entry, displayName: "Renamed" } });
       expect(retiredFiber.pollUnsafe()).toBeUndefined();
+      // Opting into iii limits must not end the instance's sessions or its proven route.
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry, displayName: "Renamed", usageLimits: "iii" },
+      });
+      expect(retiredFiber.pollUnsafe()).toBeUndefined();
 
       yield* mutator.reconcile({
         [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },

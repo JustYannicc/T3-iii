@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Redacted from "effect/Redacted";
 
 import {
+  CODEX_AUTH_COMMAND_REFUSAL,
   codexLoadedUsageRoute,
   codexUsageRoute,
   codexUsageRouteEvidence,
@@ -88,9 +89,17 @@ describe("codexUsageRoute", () => {
     }
   });
 
+  it("names an auth command helper, with or without an env_key", () => {
+    for (const overrides of [
+      { auth: { command: "pools", args: ["token"] } },
+      { auth: { command: "pools" }, env_key: null },
+    ]) {
+      expect(reason(route(overrides))).toBe(CODEX_AUTH_COMMAND_REFUSAL);
+    }
+  });
+
   it.each([
     ["experimental_bearer_token", "token"],
-    ["auth", { command: "print-token" }],
     ["gateway_oauth", {}],
     ["aws", { profile: "p" }],
     ["project_id", "p"],

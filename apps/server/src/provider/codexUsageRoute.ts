@@ -81,6 +81,10 @@ function allowedProviderValue(key: string, value: unknown, origin: string): bool
   }
 }
 
+/** T3 Code never runs a provider's auth command, so it has no key it may send. */
+export const CODEX_AUTH_COMMAND_REFUSAL =
+  "The provider gets its key from an auth command, which T3 Code does not run. Give it an env_key instead to read iii limits.";
+
 /**
  * The route of Codex's selected custom provider in a `config/read` config, proven only when
  * nothing in the provider can send another credential or change where requests go. Any key
@@ -97,6 +101,10 @@ export function codexUsageRoute(config: unknown): CodexUsageRouteResult {
     : undefined;
   if (!isRecord(provider)) {
     return refusedCodexUsageRoute("Codex's model provider has no configuration.");
+  }
+  // Named first: such a provider often has no env_key, which would hide the real reason.
+  if (provider.auth !== undefined && provider.auth !== null) {
+    return refusedCodexUsageRoute(CODEX_AUTH_COMMAND_REFUSAL);
   }
   const baseUrl = typeof provider.base_url === "string" ? provider.base_url : "";
   const limitsUrl = iiiLimitsUrlForV1Base(baseUrl);

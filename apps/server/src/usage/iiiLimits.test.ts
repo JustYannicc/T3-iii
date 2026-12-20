@@ -115,6 +115,11 @@ describe("iiiQuotaAccounts", () => {
             // The same scope twice is ambiguous, so neither shows.
             window({ id: "seven_day", kind: "weekly", effectiveUsedPercent: null }),
             window({ id: "iii_7d_oi", kind: "other", effectiveUsedPercent: 5 }),
+            // Generic ids may repeat; unknown ones never show and never hide a known window.
+            window({ id: "iii_other", kind: "other", effectiveUsedPercent: 5 }),
+            window({ id: "iii_other", kind: "other", effectiveUsedPercent: 90 }),
+            window({ id: "iii_other", kind: "session", effectiveUsedPercent: 90 }),
+            window({ id: "iii_other", kind: "session", effectiveUsedPercent: 90 }),
             window({ id: "five_hour", kind: "weekly" }),
             window({ provider: "codex", id: "primary", kind: "session", effectiveUsedPercent: 30 }),
             window({

@@ -75,6 +75,10 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
 
+/** Where T3 reads the instance's usage limits besides its own probe: `iii` is its iii gateway. */
+export const ProviderUsageLimitsSource = Schema.Literal("iii");
+export type ProviderUsageLimitsSource = typeof ProviderUsageLimitsSource.Type;
+
 /** Drivers decode their own config; unknown-driver envelopes round-trip verbatim across versions. */
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
@@ -83,6 +87,8 @@ export const ProviderInstanceConfig = Schema.Struct({
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),
+  /** Opts the instance into reading its gateway's limits with its own key; unset reads none. */
+  usageLimits: Schema.optionalKey(ProviderUsageLimitsSource),
   config: Schema.optionalKey(Schema.Unknown),
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;

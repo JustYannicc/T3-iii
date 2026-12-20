@@ -1,10 +1,11 @@
-import type {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerSettings,
-  UsageLimitSourceConfig,
+import {
+  resolveProviderInstanceEnabled,
   UsageLimitSourceId,
-  UsageLimitSourceSnapshot,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type ServerSettings,
+  type UsageLimitSourceConfig,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -35,20 +36,82 @@ export interface IiiBoundReading extends IiiReading {
   readonly fingerprint: string;
 }
 
-export const iiiSourceConfigs = (settings: Pick<ServerSettings, "usageLimitSources"> | null) =>
-  Object.entries(settings?.usageLimitSources ?? {}).filter(
-    ([, config]) => config.enabled && config.kind === "http" && isIiiLimitsUrl(config.url),
-  );
+/**
+ * The iii source an instance's `usageLimits: "iii"` opts into. It has no URL of its own: it reads
+ * the limits URL the instance's proven binding implies, so it never names an endpoint either.
+ */
+export interface DerivedIiiSourceConfig {
+  readonly kind: "http";
+  readonly derived: true;
+  readonly label: string;
+  readonly providerInstanceId: ProviderInstanceId;
+}
 
-export const isIiiSource = (config: UsageLimitSourceConfig) =>
-  config.kind === "http" && isIiiLimitsUrl(config.url);
+export type SourceConfig = UsageLimitSourceConfig | DerivedIiiSourceConfig;
+
+export const isDerivedIiiSource = (config: SourceConfig): config is DerivedIiiSourceConfig =>
+  "derived" in config;
+
+// Ids the settings UI writes are `<kind>-<host slug>`, which never holds a colon.
+const derivedIiiSourceId = (instanceId: ProviderInstanceId) =>
+  UsageLimitSourceId.make(`instance:${instanceId}`);
+
+type SourceSettings = Pick<ServerSettings, "usageLimitSources" | "providerInstances">;
+
+/**
+ * The enabled sources to read: the configured ones, then one iii source per enabled instance that
+ * opts in. Any configured source bound to that instance, enabled or not, replaces its derived one,
+ * as does a configured source already using its id.
+ */
+export function usageLimitSourceEntries(
+  settings: SourceSettings | null,
+): ReadonlyArray<readonly [UsageLimitSourceId, SourceConfig]> {
+  const configured = Object.entries(settings?.usageLimitSources ?? {});
+  const derived = Object.entries(settings?.providerInstances ?? {}).flatMap(
+    ([rawId, instance]): ReadonlyArray<readonly [UsageLimitSourceId, DerivedIiiSourceConfig]> => {
+      const instanceId = rawId as ProviderInstanceId;
+      const id = derivedIiiSourceId(instanceId);
+      if (
+        instance.usageLimits !== "iii" ||
+        !resolveProviderInstanceEnabled(instance) ||
+        Object.hasOwn(settings?.usageLimitSources ?? {}, id) ||
+        configured.some(([, config]) => config.providerInstanceId === instanceId)
+      ) {
+        return [];
+      }
+      return [
+        [
+          id,
+          {
+            kind: "http",
+            derived: true,
+            label: instance.displayName ?? instanceId,
+            providerInstanceId: instanceId,
+          },
+        ],
+      ];
+    },
+  );
+  return [
+    ...configured.flatMap(([id, config]) =>
+      config.enabled ? [[id as UsageLimitSourceId, config] as const] : [],
+    ),
+    ...derived,
+  ];
+}
+
+export const isIiiSource = (config: SourceConfig) =>
+  isDerivedIiiSource(config) || (config.kind === "http" && isIiiLimitsUrl(config.url));
+
+export const iiiSourceConfigs = (settings: SourceSettings | null) =>
+  usageLimitSourceEntries(settings).filter(([, config]) => isIiiSource(config));
 
 const MAX_ANSWER_BYTES = 1024 * 1024;
 
 // A wait the gateway asked for holds only for the configuration and key it was asked under.
 export interface IiiBackoff {
   readonly until: number;
-  readonly config: UsageLimitSourceConfig;
+  readonly config: SourceConfig;
   readonly fingerprint: string;
 }
 
@@ -117,11 +180,11 @@ const UNAVAILABLE =
  */
 export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (deps: {
   readonly lastSnapshot: (id: string) => Effect.Effect<UsageLimitSourceSnapshot | undefined>;
-  readonly sameConfig: (left: UsageLimitSourceConfig, right: UsageLimitSourceConfig) => boolean;
+  readonly sameConfig: (left: SourceConfig, right: SourceConfig) => boolean;
   /** Re-reads one source, serialized with refreshes, once its gateway said it would be ready. */
   readonly retry: (
     id: UsageLimitSourceId,
-    config: UsageLimitSourceConfig,
+    config: SourceConfig,
     scheduledFor: IiiBackoff,
   ) => Effect.Effect<void>;
 }) {
@@ -154,23 +217,26 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
 
   const read = Effect.fn("IiiLimitsSource.read")(function* (
     id: UsageLimitSourceId,
-    config: UsageLimitSourceConfig,
+    config: SourceConfig,
     base: Omit<UsageLimitSourceSnapshot, "accounts">,
     /** A retry names the wait it was scheduled for. */
     options?: { readonly retry?: IiiBackoff },
   ) {
     const fail = (error: string) =>
       setReading(id, undefined).pipe(Effect.as({ ...base, accounts: [], error }));
-    if (config.managementKey !== "") {
+    const derived = isDerivedIiiSource(config);
+    if (!derived && config.managementKey !== "") {
       return yield* fail("An iii limits source sends its instance's own key; remove its token.");
     }
-    if (!config.providerInstanceId) {
+    const instanceId = config.providerInstanceId;
+    if (!instanceId) {
       return yield* fail("Bind this iii limits source to a provider instance.");
     }
-    const binding = yield* clientBinding.resolve(config.providerInstanceId);
+    const binding = yield* clientBinding.resolve(instanceId);
     if (binding._tag === "Refused") return yield* fail(binding.reason);
     const { client } = binding;
-    if (normalizeIiiLimitsUrl(config.url) !== client.limitsUrl) {
+    // A derived source has no URL to check: it reads where the instance's own binding points.
+    if (!derived && normalizeIiiLimitsUrl(config.url) !== client.limitsUrl) {
       return yield* fail("The URL is not the limits URL of the bound instance's endpoint.");
     }
     const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -241,27 +307,17 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
     }
     yield* setBackoff(id);
     const { answer } = response.success;
-    yield* setReading(id, {
-      instanceId: config.providerInstanceId,
-      fingerprint: client.fingerprint,
-      answer,
-      fetchedAt: now,
-    });
+    yield* setReading(id, { instanceId, fingerprint: client.fingerprint, answer, fetchedAt: now });
     return {
       ...base,
       accounts: [],
-      quotaAccounts: iiiQuotaAccounts(answer, {
-        instanceId: config.providerInstanceId,
-        driver: client.driver,
-      }),
+      quotaAccounts: iiiQuotaAccounts(answer, { instanceId, driver: client.driver }),
     } satisfies UsageLimitSourceSnapshot;
   });
 
   /** Drops what removed or disabled sources kept, including a retry still waiting. */
-  const prune = Effect.fn("IiiLimitsSource.prune")(function* (
-    settings: Pick<ServerSettings, "usageLimitSources"> | null,
-  ) {
-    const live = new Set(iiiSourceConfigs(settings).map(([id]) => id));
+  const prune = Effect.fn("IiiLimitsSource.prune")(function* (settings: SourceSettings | null) {
+    const live = new Set<string>(iiiSourceConfigs(settings).map(([id]) => id));
     yield* Ref.update(
       readingsRef,
       (readings) => new Map([...readings].filter(([id]) => live.has(id))),
@@ -276,7 +332,7 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
   });
 
   const readings = Effect.fnUntraced(function* (
-    settings: Pick<ServerSettings, "usageLimitSources"> | null,
+    settings: SourceSettings | null,
     instanceId: ProviderInstanceId,
   ) {
     const ids = iiiSourceConfigs(settings).flatMap(([id, config]) =>

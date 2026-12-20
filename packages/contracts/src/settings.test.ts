@@ -120,6 +120,26 @@ describe("ServerSettings secret providers", () => {
   });
 });
 
+describe("ServerSettings usage limits opt-in", () => {
+  it("keeps an instance's iii opt-in through a save and a patch", () => {
+    const instanceId = ProviderInstanceId.make("work_claude");
+    const stored = {
+      providerInstances: { work_claude: { driver: "claudeAgent", usageLimits: "iii" } },
+    };
+    const decoded = decodeServerSettings(stored);
+    expect(decoded.providerInstances[instanceId]?.usageLimits).toBe("iii");
+    expect(encodeServerSettings(decoded).providerInstances).toEqual(stored.providerInstances);
+    expect(encodeServerSettingsPatch(decodeServerSettingsPatch(stored)).providerInstances).toEqual(
+      stored.providerInstances,
+    );
+    expect(() =>
+      decodeServerSettings({
+        providerInstances: { work_claude: { driver: "claudeAgent", usageLimits: "hub" } },
+      }),
+    ).toThrow();
+  });
+});
+
 describe("custom model settings", () => {
   const capabilities = {
     optionDescriptors: [
