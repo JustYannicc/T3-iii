@@ -14500,5 +14500,23 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "97ad1afdc121ee37": "Guardar chave",
+  "e0061637f55b2232": "Nova chave",
+  "9e9d2290a22ce7f0": "Usar uma chave salva",
+  "7ee4582c3b7ec7f5": "Salvar como",
+  "29b734ee031e078e": "Nome",
+  "c146f65b9f0ed128": "Pesquisar chaves salvas",
+  "b2133debaf5664c8": "Pesquisar",
+  "682b436de0aee344": "Nenhuma chave salva corresponde. Só aparecem aqui as chaves que você permitiu que fossem encontradas.",
+  "f881a6ccdaac0d75": "Só quem pode gerenciar provedores de segredos aqui pode guardar chaves.",
+  "26de85b25bd3c751": "Usar esta chave",
+  "aca105225e0e62ad": [
+    "Guardada pelo seu provedor de segredos para ",
+    ["service"],
+    ", que a usa por você. Nunca mostrada ao agente."
+  ],
+  "ceb16046e1f62a2e": ["Guardada como ", ["name"], " para ", ["target"]],
+  "d93cf833b6cdc8f1": "Nova chave",
+  "26096a92fae2f8db": "Salvar como"
 }

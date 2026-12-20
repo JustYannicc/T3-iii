@@ -23628,5 +23628,22 @@
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning",
   "8077d6efcae6cf94": "Läser in ärenden",
-  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden"
+  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
+  "aca105225e0e62ad": [
+    "Förvaras av din hemlighetsleverantör för ",
+    ["service"],
+    ", som använder den åt dig. Visas aldrig för agenten."
+  ],
+  "ceb16046e1f62a2e": ["Förvaras som ", ["name"], " för ", ["target"]],
+  "ded262dfa8d47927": "Nyckel att använda",
+  "c146f65b9f0ed128": "Sök bland sparade nycklar",
+  "6a5da77aa3cce197": "Bara den som kan hantera hemlighetsleverantörer här kan förvara nycklar.",
+  "c846677d159d8635": "Sparade nycklar",
+  "7adba67a0416d064": ["För ", { "i": 1, "v": "v" }],
+  "ae6de0c7223e5936": "Ny nyckel",
+  "af3495a003c29068": "Använd en sparad nyckel",
+  "098c3272b86ecd91": "Spara som",
+  "ea9517d1fe89d280": "Inga sparade nycklar matchar. Här visas bara nycklar som du har tillåtit att hittas.",
+  "dfdaa6bc9bbdd528": "Förvara nyckel",
+  "f78bde9766f038d9": "Använd den här nyckeln"
 }

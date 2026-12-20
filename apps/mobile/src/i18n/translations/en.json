@@ -14278,5 +14278,23 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "97ad1afdc121ee37": "Keep key",
+  "e0061637f55b2232": "New key",
+  "9e9d2290a22ce7f0": "Use a saved key",
+  "7ee4582c3b7ec7f5": "Save as",
+  "29b734ee031e078e": "Name",
+  "c146f65b9f0ed128": "Search saved keys",
+  "b2133debaf5664c8": "Search",
+  "682b436de0aee344": "No saved keys match. Only keys you allowed to be found show here.",
+  "f881a6ccdaac0d75": "Only someone who can manage secret providers here can keep keys.",
+  "26de85b25bd3c751": "Use this key",
+  "aca105225e0e62ad": [
+    "Kept by your secret provider for ",
+    ["service"],
+    ", which uses it for you. Never shown to the agent."
+  ],
+  "ceb16046e1f62a2e": ["Kept as ", ["name"], " for ", ["target"]],
+  "d93cf833b6cdc8f1": "New key",
+  "26096a92fae2f8db": "Save as"
 }

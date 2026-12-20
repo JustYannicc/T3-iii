@@ -14553,5 +14553,23 @@
   "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
-  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+  "97ad1afdc121ee37": "Schlüssel aufbewahren",
+  "e0061637f55b2232": "Neuer Schlüssel",
+  "9e9d2290a22ce7f0": "Gespeicherten Schlüssel verwenden",
+  "7ee4582c3b7ec7f5": "Speichern als",
+  "29b734ee031e078e": "Name",
+  "c146f65b9f0ed128": "Gespeicherte Schlüssel durchsuchen",
+  "b2133debaf5664c8": "Suchen",
+  "682b436de0aee344": "Keine gespeicherten Schlüssel gefunden. Hier erscheinen nur Schlüssel, die du zum Finden freigegeben hast.",
+  "f881a6ccdaac0d75": "Nur wer hier Geheimnisanbieter verwalten darf, kann Schlüssel aufbewahren.",
+  "26de85b25bd3c751": "Diesen Schlüssel verwenden",
+  "aca105225e0e62ad": [
+    "Dein Geheimnisanbieter bewahrt ihn für ",
+    ["service"],
+    " auf, wo er für dich verwendet wird. Dem Agenten wird er nie angezeigt."
+  ],
+  "ceb16046e1f62a2e": ["Als ", ["name"], " für ", ["target"], " aufbewahrt"],
+  "d93cf833b6cdc8f1": "Neuer Schlüssel",
+  "26096a92fae2f8db": "Speichern als"
 }

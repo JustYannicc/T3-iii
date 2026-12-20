@@ -15627,5 +15627,23 @@
   "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
-  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
+  "97ad1afdc121ee37": "Przechowaj klucz",
+  "e0061637f55b2232": "Nowy klucz",
+  "9e9d2290a22ce7f0": "Użyj zapisanego klucza",
+  "7ee4582c3b7ec7f5": "Zapisz jako",
+  "29b734ee031e078e": "Nazwa",
+  "c146f65b9f0ed128": "Szukaj zapisanych kluczy",
+  "b2133debaf5664c8": "Szukaj",
+  "682b436de0aee344": "Brak pasujących zapisanych kluczy. Widoczne są tu tylko klucze, których wyszukiwanie zostało dozwolone.",
+  "f881a6ccdaac0d75": "Tylko osoba, która może tu zarządzać dostawcami sekretów, może przechowywać klucze.",
+  "26de85b25bd3c751": "Użyj tego klucza",
+  "aca105225e0e62ad": [
+    "Przechowywany przez Twojego dostawcę sekretów dla ",
+    ["service"],
+    ", który używa go w Twoim imieniu. Nigdy niewidoczny dla agenta."
+  ],
+  "ceb16046e1f62a2e": ["Przechowywany jako ", ["name"], " dla ", ["target"]],
+  "d93cf833b6cdc8f1": "Nowy klucz",
+  "26096a92fae2f8db": "Zapisz jako"
 }

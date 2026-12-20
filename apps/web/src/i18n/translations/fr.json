@@ -23907,5 +23907,22 @@
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
-  "cd87cdd348f8dc82": "Impossible de charger les tickets"
+  "cd87cdd348f8dc82": "Impossible de charger les tickets",
+  "aca105225e0e62ad": [
+    "Conservée par votre fournisseur de secrets pour ",
+    ["service"],
+    ", qui l’utilise pour vous. Jamais montrée à l’agent."
+  ],
+  "ceb16046e1f62a2e": ["Conservée sous ", ["name"], " pour ", ["target"]],
+  "ded262dfa8d47927": "Clé à utiliser",
+  "c146f65b9f0ed128": "Rechercher des clés enregistrées",
+  "6a5da77aa3cce197": "Seule une personne autorisée à gérer les fournisseurs de secrets ici peut conserver des clés.",
+  "c846677d159d8635": "Clés enregistrées",
+  "7adba67a0416d064": ["Pour ", { "i": 1, "v": "v" }],
+  "ae6de0c7223e5936": "Nouvelle clé",
+  "af3495a003c29068": "Utiliser une clé enregistrée",
+  "098c3272b86ecd91": "Enregistrer sous",
+  "ea9517d1fe89d280": "Aucune clé enregistrée ne correspond. Seules les clés que vous avez autorisées à être trouvées s’affichent ici.",
+  "dfdaa6bc9bbdd528": "Conserver la clé",
+  "f78bde9766f038d9": "Utiliser cette clé"
 }

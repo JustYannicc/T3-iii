@@ -14515,5 +14515,23 @@
   "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
-  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+  "97ad1afdc121ee37": "Guardar clave",
+  "e0061637f55b2232": "Clave nueva",
+  "9e9d2290a22ce7f0": "Usar una clave guardada",
+  "7ee4582c3b7ec7f5": "Guardar como",
+  "29b734ee031e078e": "Nombre",
+  "c146f65b9f0ed128": "Buscar claves guardadas",
+  "b2133debaf5664c8": "Buscar",
+  "682b436de0aee344": "Ninguna clave guardada coincide. Aquí solo aparecen las claves que permitiste encontrar.",
+  "f881a6ccdaac0d75": "Solo quien puede gestionar proveedores de secretos aquí puede guardar claves.",
+  "26de85b25bd3c751": "Usar esta clave",
+  "aca105225e0e62ad": [
+    "La guarda tu proveedor de secretos para ",
+    ["service"],
+    ", que la usa por ti. Nunca se muestra al agente."
+  ],
+  "ceb16046e1f62a2e": ["Guardada como ", ["name"], " para ", ["target"]],
+  "d93cf833b6cdc8f1": "Clave nueva",
+  "26096a92fae2f8db": "Guardar como"
 }

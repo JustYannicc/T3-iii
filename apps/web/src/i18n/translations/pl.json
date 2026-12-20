@@ -25500,5 +25500,22 @@
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
   "d474542c17ada902": "Dodaj nadpisanie",
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
-  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń"
+  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
+  "aca105225e0e62ad": [
+    "Przechowywany przez Twojego dostawcę sekretów dla ",
+    ["service"],
+    ", który używa go w Twoim imieniu. Nigdy niewidoczny dla agenta."
+  ],
+  "ceb16046e1f62a2e": ["Przechowywany jako ", ["name"], " dla ", ["target"]],
+  "ded262dfa8d47927": "Klucz do użycia",
+  "c146f65b9f0ed128": "Szukaj zapisanych kluczy",
+  "6a5da77aa3cce197": "Tylko osoba, która może tu zarządzać dostawcami sekretów, może przechowywać klucze.",
+  "c846677d159d8635": "Zapisane klucze",
+  "7adba67a0416d064": ["Dla ", { "i": 1, "v": "v" }],
+  "ae6de0c7223e5936": "Nowy klucz",
+  "af3495a003c29068": "Użyj zapisanego klucza",
+  "098c3272b86ecd91": "Zapisz jako",
+  "ea9517d1fe89d280": "Brak pasujących zapisanych kluczy. Widoczne są tu tylko klucze, których wyszukiwanie zostało dozwolone.",
+  "dfdaa6bc9bbdd528": "Przechowaj klucz",
+  "f78bde9766f038d9": "Użyj tego klucza"
 }

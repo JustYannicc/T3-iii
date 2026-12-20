@@ -14364,5 +14364,23 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "97ad1afdc121ee37": "Förvara nyckel",
+  "e0061637f55b2232": "Ny nyckel",
+  "9e9d2290a22ce7f0": "Använd en sparad nyckel",
+  "7ee4582c3b7ec7f5": "Spara som",
+  "29b734ee031e078e": "Namn",
+  "c146f65b9f0ed128": "Sök bland sparade nycklar",
+  "b2133debaf5664c8": "Sök",
+  "682b436de0aee344": "Inga sparade nycklar matchar. Här visas bara nycklar som du har tillåtit att hittas.",
+  "f881a6ccdaac0d75": "Bara den som kan hantera hemlighetsleverantörer här kan förvara nycklar.",
+  "26de85b25bd3c751": "Använd den här nyckeln",
+  "aca105225e0e62ad": [
+    "Förvaras av din hemlighetsleverantör för ",
+    ["service"],
+    ", som använder den åt dig. Visas aldrig för agenten."
+  ],
+  "ceb16046e1f62a2e": ["Förvaras som ", ["name"], " för ", ["target"]],
+  "d93cf833b6cdc8f1": "Ny nyckel",
+  "26096a92fae2f8db": "Spara som"
 }

@@ -123,6 +123,43 @@ export function RequestTitle(props: {
   );
 }
 
+/** A selectable chip, like apps/mobile's small Chip. */
+export function Chip(props: {
+  readonly label: string;
+  readonly selected: boolean;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={props.disabled}
+      layout={{
+        height: 32,
+        justifyContent: "center",
+        paddingLeft: 12,
+        paddingRight: 12,
+        borderWidth: 1,
+      }}
+      style={{
+        background: props.selected ? theme.primary : theme.groupedCard,
+        borderColor: props.selected ? theme.primary : theme.groupedCard,
+        cornerRadius: 16,
+        opacity: props.disabled ? 0.5 : 1,
+      }}
+    >
+      <Text
+        fontSize={14}
+        fontWeight="medium"
+        color={props.selected ? theme.primaryForeground : theme.muted}
+      >
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
 export function RequestError(props: { readonly message: string | null }) {
   const theme = useTheme();
   return props.message === null ? null : (
@@ -147,6 +184,8 @@ export function RequestField(props: {
   readonly defaultValue?: string;
   readonly editable: boolean;
   readonly onChange: (text: string) => void;
+  /** Rewrites each accepted edit, e.g. to keep a name in its allowed form. */
+  readonly transform?: (text: string) => string;
 }) {
   const theme = useTheme();
   return (
@@ -154,7 +193,13 @@ export function RequestField(props: {
       placeholder={props.placeholder}
       defaultValue={props.defaultValue ?? ""}
       onTextChanged={(change) => props.onChange(change.text)}
-      onBeforeTextChange={(edit) => (props.editable ? edit.proposedText : edit.text)}
+      onBeforeTextChange={(edit) =>
+        !props.editable
+          ? edit.text
+          : props.transform === undefined
+            ? edit.proposedText
+            : props.transform(edit.proposedText)
+      }
       layout={{
         height: 48,
         paddingLeft: 14,

@@ -23795,5 +23795,22 @@
   "1c62629150f90c20": "Todos los repositorios de este propietario",
   "d474542c17ada902": "Añadir anulación",
   "8077d6efcae6cf94": "Cargando issues",
-  "cd87cdd348f8dc82": "No se pudieron cargar las issues"
+  "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+  "aca105225e0e62ad": [
+    "La guarda tu proveedor de secretos para ",
+    ["service"],
+    ", que la usa por ti. Nunca se muestra al agente."
+  ],
+  "ceb16046e1f62a2e": ["Guardada como ", ["name"], " para ", ["target"]],
+  "ded262dfa8d47927": "Clave que se usará",
+  "c146f65b9f0ed128": "Buscar claves guardadas",
+  "6a5da77aa3cce197": "Solo quien puede gestionar proveedores de secretos aquí puede guardar claves.",
+  "c846677d159d8635": "Claves guardadas",
+  "7adba67a0416d064": ["Para ", { "i": 1, "v": "v" }],
+  "ae6de0c7223e5936": "Clave nueva",
+  "af3495a003c29068": "Usar una clave guardada",
+  "098c3272b86ecd91": "Guardar como",
+  "ea9517d1fe89d280": "Ninguna clave guardada coincide. Aquí solo aparecen las claves que permitiste encontrar.",
+  "dfdaa6bc9bbdd528": "Guardar clave",
+  "f78bde9766f038d9": "Usar esta clave"
 }

@@ -23864,5 +23864,22 @@
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
   "8077d6efcae6cf94": "Issues werden geladen",
-  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden"
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "aca105225e0e62ad": [
+    "Dein Geheimnisanbieter bewahrt ihn für ",
+    ["service"],
+    " auf, wo er für dich verwendet wird. Dem Agenten wird er nie angezeigt."
+  ],
+  "ceb16046e1f62a2e": ["Als ", ["name"], " für ", ["target"], " aufbewahrt"],
+  "ded262dfa8d47927": "Zu verwendender Schlüssel",
+  "c146f65b9f0ed128": "Gespeicherte Schlüssel durchsuchen",
+  "6a5da77aa3cce197": "Nur wer hier Geheimnisanbieter verwalten darf, kann Schlüssel aufbewahren.",
+  "c846677d159d8635": "Gespeicherte Schlüssel",
+  "7adba67a0416d064": ["Für ", { "i": 1, "v": "v" }],
+  "ae6de0c7223e5936": "Neuer Schlüssel",
+  "af3495a003c29068": "Gespeicherten Schlüssel verwenden",
+  "098c3272b86ecd91": "Speichern als",
+  "ea9517d1fe89d280": "Keine gespeicherten Schlüssel gefunden. Hier erscheinen nur Schlüssel, die du zum Finden freigegeben hast.",
+  "dfdaa6bc9bbdd528": "Schlüssel aufbewahren",
+  "f78bde9766f038d9": "Diesen Schlüssel verwenden"
 }

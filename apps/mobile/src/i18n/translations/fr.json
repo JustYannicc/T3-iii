@@ -14561,5 +14561,23 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "97ad1afdc121ee37": "Conserver la clé",
+  "e0061637f55b2232": "Nouvelle clé",
+  "9e9d2290a22ce7f0": "Utiliser une clé enregistrée",
+  "7ee4582c3b7ec7f5": "Enregistrer sous",
+  "29b734ee031e078e": "Nom",
+  "c146f65b9f0ed128": "Rechercher des clés enregistrées",
+  "b2133debaf5664c8": "Rechercher",
+  "682b436de0aee344": "Aucune clé enregistrée ne correspond. Seules les clés que vous avez autorisées à être trouvées s’affichent ici.",
+  "f881a6ccdaac0d75": "Seule une personne autorisée à gérer les fournisseurs de secrets ici peut conserver des clés.",
+  "26de85b25bd3c751": "Utiliser cette clé",
+  "aca105225e0e62ad": [
+    "Conservée par votre fournisseur de secrets pour ",
+    ["service"],
+    ", qui l’utilise pour vous. Jamais montrée à l’agent."
+  ],
+  "ceb16046e1f62a2e": ["Conservée sous ", ["name"], " pour ", ["target"]],
+  "d93cf833b6cdc8f1": "Nouvelle clé",
+  "26096a92fae2f8db": "Enregistrer sous"
 }

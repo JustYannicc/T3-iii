@@ -10,12 +10,8 @@ import {
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
 import {
-  secretRequestAnswerInput,
   secretRequestDisplay,
-  secretRequestFailureMessage,
   secretRequestInputs,
-  secretRequestLink,
-  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
   configuredSecretSources,
@@ -48,20 +44,24 @@ import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
-import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, promptSecrets } from "../../ui/uikit.ts";
+import { promptSecrets } from "../../ui/uikit.ts";
 import { Switch } from "../settings/controls.tsx";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
 import {
+  PendingKeepSecretRequest,
+  SecretRequestFooter,
+  SecretRequestLinkButton,
+  useSecretRequestAnswer,
+} from "./KeepSecretRequestCard.tsx";
+import {
   Card,
+  Chip,
   RequestError,
   RequestField,
   RequestNote,
@@ -97,46 +97,8 @@ export function AgentRequestCard(props: {
   return <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>{content}</View>;
 }
 
-/** A selectable chip, like apps/mobile's small Chip. */
-function Chip(props: {
-  readonly label: string;
-  readonly selected: boolean;
-  readonly disabled: boolean;
-  readonly onPress: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={props.onPress}
-      disabled={props.disabled}
-      layout={{
-        height: 32,
-        justifyContent: "center",
-        paddingLeft: 12,
-        paddingRight: 12,
-        borderWidth: 1,
-      }}
-      style={{
-        background: props.selected ? theme.primary : theme.groupedCard,
-        borderColor: props.selected ? theme.primary : theme.groupedCard,
-        cornerRadius: 16,
-        opacity: props.disabled ? 0.5 : 1,
-      }}
-    >
-      <Text
-        fontSize={14}
-        fontWeight="medium"
-        color={props.selected ? theme.primaryForeground : theme.muted}
-      >
-        {props.label}
-      </Text>
-    </Pressable>
-  );
-}
-
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
-const answerOptions = { reportFailure: false, reportDefect: false } as const;
 
 function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -147,7 +109,11 @@ function SecretRequestCard(props: {
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {
-    return <PendingSecretRequest environmentId={props.environmentId} item={item} />;
+    return item.keep !== undefined ? (
+      <PendingKeepSecretRequest environmentId={props.environmentId} item={item} keep={item.keep} />
+    ) : (
+      <PendingSecretRequest environmentId={props.environmentId} item={item} />
+    );
   }
   return (
     <RequestOutcome
@@ -172,7 +138,6 @@ function PendingSecretRequest(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
 }) {
-  const theme = useTheme();
   const m = useMessages();
   const { item } = props;
   const inputs = secretRequestInputs(item, m);
@@ -196,47 +161,18 @@ function PendingSecretRequest(props: {
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // A tap can land while the alert or an answer is still open; this guard is synchronous.
-  const inFlight = useRef(false);
-  const privacyLabel = secretRequestPrivacyLabel(item, m);
-  const privacyNote = secretRequestPrivacyNote(item, m);
-  const link = secretRequestLink(item);
-
+  const { submitting, error, setError, guarded, ...answer } = useSecretRequestAnswer(
+    props.environmentId,
+    item,
+  );
   const send = async (reply: SecretRequestReply) => {
-    const input = secretRequestAnswerInput(item, reply);
-    if (input === null) return;
-    setSubmitting(true);
-    setError(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.answerSecretRequest,
-      { environmentId: props.environmentId, input },
-      // The failure cause holds the request; keep it out of the console.
-      answerOptions,
-    );
-    setSubmitting(false);
-    if (result._tag === "Success") {
-      setReference("");
-    } else if (!isAtomCommandInterrupted(result)) {
-      setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
-    }
-  };
-  const guarded = async (run: () => Promise<void>) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    try {
-      await run();
-    } finally {
-      inFlight.current = false;
-    }
+    if (await answer.send(reply)) setReference("");
   };
   const enterValues = () =>
     guarded(async () => {
       const typed = await promptSecrets({
         title: item.label,
-        message: privacyNote,
+        message: secretRequestPrivacyNote(item, mNow),
         fields: inputs.map((input) => ({
           label: multiple ? input.label : item.label,
           // An alert's fields have no labels of their own.
@@ -268,22 +204,7 @@ function PendingSecretRequest(props: {
   return (
     <Card>
       <RequestTitle title={item.label} detail={item.reason} singleLine />
-      {link !== null ? (
-        <View layout={{ gap: 6 }}>
-          <Button
-            label={m(msg`Open ${{ host: link.host }}`)}
-            tone="secondary"
-            fullWidth
-            onPress={() => openUrl(link.href)}
-          />
-          {/* A link found in the reason is already shown there. */}
-          {item.url !== undefined ? (
-            <Text fontSize={12} color={theme.muted}>
-              {item.url}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
+      <SecretRequestLinkButton item={item} />
       {sources.length > 0 ? (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Chip
@@ -339,29 +260,11 @@ function PendingSecretRequest(props: {
           onPress={() => void saveReference()}
         />
       )}
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View
-          layout={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
-        >
-          <Icon name="checkmark.shield" size={13} color={theme.iconSubtle} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
-            {privacyLabel}
-          </Text>
-          <MenuOverlay
-            items={[]}
-            onSelect={() => {}}
-            accessibilityTitle={privacyLabel}
-            onPress={() => alert(item.label, privacyNote)}
-          />
-        </View>
-        <Button
-          label={m(msg({ context: "verb, refuses the secret request" })`Decline`)}
-          tone="text"
-          compact
-          disabled={submitting}
-          onPress={() => void guarded(() => send({ type: "decline" }))}
-        />
-      </View>
+      <SecretRequestFooter
+        item={item}
+        disabled={submitting}
+        onDecline={() => void guarded(() => send({ type: "decline" }))}
+      />
     </Card>
   );
 }

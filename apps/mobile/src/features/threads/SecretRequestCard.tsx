@@ -3,6 +3,7 @@ import {
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
+  secretRequestKeepTarget,
   secretRequestLink,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
@@ -40,6 +41,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { KeepSecretRequestFields } from "./KeepSecretRequestFields";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -107,9 +109,9 @@ function PendingSecretRequestForm(props: {
   );
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
-  // A reference answers one value, so a card with fields is always typed.
+  // A reference answers one value, so a card with fields is always typed; a keep card never reads one.
   const sources =
-    multiple || !canUseReferences || !supportsReferences
+    multiple || item.keep !== undefined || !canUseReferences || !supportsReferences
       ? NO_SOURCES
       : configuredSecretSources(secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
@@ -124,7 +126,7 @@ function PendingSecretRequestForm(props: {
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
-    if (input === null || inFlight.current) return;
+    if (input === null || inFlight.current) return false;
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
@@ -138,12 +140,13 @@ function PendingSecretRequestForm(props: {
     });
     if (result._tag === "Success") {
       setReference("");
-      return;
+      return true;
     }
     setValues(typed);
     if (!isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
+    return false;
   };
   const save = (typed: Readonly<Record<string, string>>) => {
     if (source === null) {
@@ -171,6 +174,11 @@ function PendingSecretRequestForm(props: {
             {item.reason}
           </Text>
         ) : null}
+        {item.keep !== undefined ? (
+          <Text selectable className="font-mono text-xs text-foreground-muted">
+            {secretRequestKeepTarget(item.keep)}
+          </Text>
+        ) : null}
       </View>
       {link !== null ? (
         <View className="gap-1.5">
@@ -188,103 +196,121 @@ function PendingSecretRequestForm(props: {
           ) : null}
         </View>
       ) : null}
-      {sources.length > 0 ? (
-        <View className="flex-row flex-wrap gap-2">
-          <Chip
-            label={gt({ context: "noun, enter the secret value directly" })`Value`}
-            size="small"
-            selected={source === null}
-            disabled={submitting}
-            onPress={() => {
-              setSourceId(null);
-              setError(null);
-            }}
-          />
-          {sources.map((candidate) => (
-            <Chip
-              key={candidate.id}
-              label={candidate.label}
-              size="small"
-              selected={candidate.id === source?.id}
-              disabled={submitting}
-              onPress={() => {
-                setSourceId(candidate.id);
+      {item.keep !== undefined ? (
+        <KeepSecretRequestFields
+          environmentId={props.environmentId}
+          item={item}
+          send={send}
+          submitting={submitting}
+          canKeep={canUseReferences}
+          error={error}
+          clearError={() => setError(null)}
+        />
+      ) : (
+        <>
+          {sources.length > 0 ? (
+            <View className="flex-row flex-wrap gap-2">
+              <Chip
+                label={gt({ context: "noun, enter the secret value directly" })`Value`}
+                size="small"
+                selected={source === null}
+                disabled={submitting}
+                onPress={() => {
+                  setSourceId(null);
+                  setError(null);
+                }}
+              />
+              {sources.map((candidate) => (
+                <Chip
+                  key={candidate.id}
+                  label={candidate.label}
+                  size="small"
+                  selected={candidate.id === source?.id}
+                  disabled={submitting}
+                  onPress={() => {
+                    setSourceId(candidate.id);
+                    setError(null);
+                  }}
+                />
+              ))}
+            </View>
+          ) : null}
+          {source === null ? (
+            inputs.map((input, index) => {
+              const last = index === inputs.length - 1;
+              const field = (
+                <SecretTextInput
+                  key={input.key}
+                  // A single input is labelled by the card title.
+                  accessibilityLabel={multiple ? input.label : item.label}
+                  secret={input.secret}
+                  onMount={(handle) => {
+                    inputRefs.current[index] = handle;
+                  }}
+                  placeholder={input.placeholder}
+                  value={secretRequestValue(values, input.key)}
+                  onChangeText={(value) =>
+                    setValues((current) => ({ ...current, [input.key]: value }))
+                  }
+                  editable={!submitting}
+                  returnKeyType={last ? "done" : "next"}
+                  onSubmitEditing={(value) =>
+                    last
+                      ? save({ ...values, [input.key]: value })
+                      : inputRefs.current[index + 1]?.focus()
+                  }
+                />
+              );
+              return multiple ? (
+                <View key={input.key} className="gap-1.5">
+                  <Text className="font-t3-medium text-sm text-foreground-muted">
+                    {input.label}
+                  </Text>
+                  {field}
+                </View>
+              ) : (
+                field
+              );
+            })
+          ) : (
+            <TextInput
+              key={source.id}
+              accessibilityLabel={gt`${{ label: item.label }} reference in ${{ source: source.label }}`}
+              placeholder={source.referencePlaceholder}
+              value={reference}
+              onChangeText={(next) => {
+                setReference(next);
                 setError(null);
               }}
-            />
-          ))}
-        </View>
-      ) : null}
-      {source === null ? (
-        inputs.map((input, index) => {
-          const last = index === inputs.length - 1;
-          const field = (
-            <SecretTextInput
-              key={input.key}
-              // A single input is labelled by the card title.
-              accessibilityLabel={multiple ? input.label : item.label}
-              secret={input.secret}
-              onMount={(handle) => {
-                inputRefs.current[index] = handle;
-              }}
-              placeholder={input.placeholder}
-              value={secretRequestValue(values, input.key)}
-              onChangeText={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
               editable={!submitting}
-              returnKeyType={last ? "done" : "next"}
-              onSubmitEditing={(value) =>
-                last
-                  ? save({ ...values, [input.key]: value })
-                  : inputRefs.current[index + 1]?.focus()
-              }
+              autoCorrect={false}
+              autoCapitalize="none"
+              autoComplete="off"
+              textContentType="none"
+              importantForAutofill="no"
+              spellCheck={false}
+              returnKeyType="done"
+              onSubmitEditing={() => save(values)}
             />
-          );
-          return multiple ? (
-            <View key={input.key} className="gap-1.5">
-              <Text className="font-t3-medium text-sm text-foreground-muted">{input.label}</Text>
-              {field}
-            </View>
-          ) : (
-            field
-          );
-        })
-      ) : (
-        <TextInput
-          key={source.id}
-          accessibilityLabel={gt`${{ label: item.label }} reference in ${{ source: source.label }}`}
-          placeholder={source.referencePlaceholder}
-          value={reference}
-          onChangeText={(next) => {
-            setReference(next);
-            setError(null);
-          }}
-          editable={!submitting}
-          autoCorrect={false}
-          autoCapitalize="none"
-          autoComplete="off"
-          textContentType="none"
-          importantForAutofill="no"
-          spellCheck={false}
-          returnKeyType="done"
-          onSubmitEditing={() => save(values)}
-        />
+          )}
+          {error !== null ? (
+            <Text
+              accessibilityRole="alert"
+              accessibilityLiveRegion="polite"
+              className="font-sans text-sm text-danger-foreground"
+            >
+              {error}
+            </Text>
+          ) : null}
+          <Button
+            label={gt`Save securely`}
+            tone="primary"
+            fullWidth
+            disabled={submitting || !canSave}
+            onPress={() => save(values)}
+          />
+        </>
       )}
-      {error !== null ? (
-        <Text
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          className="font-sans text-sm text-danger-foreground"
-        >
-          {error}
-        </Text>
-      ) : null}
-      <Button
-        label={gt`Save securely`}
-        tone="primary"
-        fullWidth
-        disabled={submitting || !canSave}
-        onPress={() => save(values)}
-      />
       <View className="flex-row items-center justify-between gap-2">
         <Pressable
           accessibilityRole="button"

@@ -23487,5 +23487,22 @@
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
-  "cd87cdd348f8dc82": "Could not load issues"
+  "cd87cdd348f8dc82": "Could not load issues",
+  "aca105225e0e62ad": [
+    "Kept by your secret provider for ",
+    ["service"],
+    ", which uses it for you. Never shown to the agent."
+  ],
+  "ceb16046e1f62a2e": ["Kept as ", ["name"], " for ", ["target"]],
+  "ded262dfa8d47927": "Key to use",
+  "c146f65b9f0ed128": "Search saved keys",
+  "6a5da77aa3cce197": "Only someone who can manage secret providers here can keep keys.",
+  "c846677d159d8635": "Saved keys",
+  "7adba67a0416d064": ["For ", { "i": 1, "v": "v" }],
+  "ae6de0c7223e5936": "New key",
+  "af3495a003c29068": "Use a saved key",
+  "098c3272b86ecd91": "Save as",
+  "ea9517d1fe89d280": "No saved keys match. Only keys you allowed to be found show here.",
+  "dfdaa6bc9bbdd528": "Keep key",
+  "f78bde9766f038d9": "Use this key"
 }

@@ -4,9 +4,6 @@ import {
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
-  secretRequestPrivacyLabel,
-  secretRequestPrivacyNote,
-  secretRequestReasonParts,
   secretRequestReference,
   configuredSecretSources,
   secretRequestValue,
@@ -28,28 +25,28 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import { T, useGT, useMessages } from "gt-react";
-import {
-  ArrowUpRightIcon,
-  CheckIcon,
-  EyeIcon,
-  EyeOffIcon,
-  KeyRoundIcon,
-  LockIcon,
-  MinusIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
+import { T, useMessages } from "gt-react";
+import { CheckIcon, LockIcon, MinusIcon } from "lucide-react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { InputGroup, InputGroupInput } from "../ui/input-group";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
+import { KeptSecretRequestForm } from "./KeptSecretRequestForm";
+import {
+  SecretInputPrefix,
+  SecretRequestAlert,
+  SecretRequestBody,
+  SecretRequestField,
+  SecretRequestFrame,
+  SecretRequestHeader,
+  SecretRequestReason,
+  useSecretRequestPasteTarget,
+} from "./SecretRequestParts";
 import { WorkLogRow } from "./WorkLog";
 
 export function SecretRequestCard(props: {
@@ -80,19 +77,11 @@ export function SecretRequestCard(props: {
       />
     );
   }
-  return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
-}
-
-type FillSecret = (value: string) => boolean;
-const pendingRequests = new Map<string, Set<FillSecret>>();
-
-export function fillPendingSecretRequest(
-  environmentId: EnvironmentId,
-  threadId: string,
-  value: string,
-) {
-  const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
-  return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
+  return item.keep !== undefined ? (
+    <KeptSecretRequestForm environmentId={props.environmentId} item={item} keep={item.keep} />
+  ) : (
+    <PendingSecretRequestForm environmentId={props.environmentId} item={item} />
+  );
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -100,30 +89,6 @@ const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 
 /** A label written as an environment variable name, the only kind worth repeating as a prefix. */
 const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,47}$/;
-
-/** The host as a text link inside the reason; the full address shows on hover and focus. */
-function HostLink(props: { readonly href: string; readonly host: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <a
-            href={props.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-0.5 font-medium text-foreground underline underline-offset-4"
-          />
-        }
-      >
-        {props.host}
-        <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0" />
-      </TooltipTrigger>
-      <TooltipPopup variant="code" side="bottom">
-        {props.href}
-      </TooltipPopup>
-    </Tooltip>
-  );
-}
 
 function useSecretRequestSources(environmentId: EnvironmentId) {
   const configAtom = serverEnvironment.configValueAtom(environmentId);
@@ -180,7 +145,7 @@ function PendingSecretRequestForm(props: {
       : reference.trim().length > 0;
 
   const formRef = useRef<HTMLFormElement>(null);
-  const fill = useEffectEvent((value: string) => {
+  useSecretRequestPasteTarget(props.environmentId, item.threadId, (value) => {
     if (inFlight.current || source !== null) return false;
     const index = inputs.findIndex(
       (input) => input.secret && !secretRequestValue(values, input.key),
@@ -194,17 +159,6 @@ function PendingSecretRequestForm(props: {
     formRef.current?.ownerDocument.getElementById(inputId(index))?.focus();
     return true;
   });
-  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the mounted request as a paste target for this thread
-  useEffect(() => {
-    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
-    const take = (value: string) => fill(value);
-    pendingRequests.set(requestKey, requests.add(take));
-    return () => {
-      requests.delete(take);
-      if (!requests.size) pendingRequests.delete(requestKey);
-    };
-  }, [requestKey]);
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
@@ -245,8 +199,6 @@ function PendingSecretRequestForm(props: {
     }
   };
 
-  const reason = secretRequestReasonParts(item);
-  const privacyNote = secretRequestPrivacyNote(item, messages);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
@@ -265,12 +217,10 @@ function PendingSecretRequestForm(props: {
   );
 
   return (
-    <form
+    <SecretRequestFrame
       ref={formRef}
       data-v2-item-type={item.type}
-      className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1"
       onSubmit={onSubmit}
-      autoComplete="off"
       // On click, not pointerdown: the mousedown that follows a pointerdown
       // moves focus back off the input. A click that ends a text selection
       // leaves it alone so the reason can still be copied.
@@ -283,56 +233,13 @@ function PendingSecretRequestForm(props: {
         document.getElementById(inputId(Math.max(empty, 0)))?.focus();
       }}
     >
-      <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
-        <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
-        {multiple ? (
-          <p className="flex-1 truncate text-sm font-medium text-foreground">{item.label}</p>
-        ) : (
-          <label
-            htmlFor={inputId(0)}
-            className="flex-1 truncate text-sm font-medium text-foreground"
-          >
-            {item.label}
-          </label>
-        )}
-        <span id={privacyId} className="sr-only">
-          {privacyNote}
-        </span>
-        <Popover>
-          <PopoverTrigger
-            type="button"
-            openOnHover
-            aria-describedby={privacyId}
-            className="-mx-1 max-w-3/5"
-          >
-            <span className="flex min-h-6 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">
-              <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
-              <span className="truncate">{secretRequestPrivacyLabel(item, messages)}</span>
-            </span>
-          </PopoverTrigger>
-          <PopoverPopup
-            aria-label={item.label}
-            side="top"
-            align="end"
-            width="sm"
-            padding="compact"
-            touchBackdrop
-          >
-            <p className="text-sm font-medium wrap-anywhere">{item.label}</p>
-            <p className="text-xs text-muted-foreground">{privacyNote}</p>
-          </PopoverPopup>
-        </Popover>
-      </div>
-      <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">
-        {reason.before !== "" || reason.link !== null ? (
-          <p className="min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
-            {reason.before}
-            {reason.link !== null ? (
-              <HostLink href={reason.link.href} host={reason.link.host} />
-            ) : null}
-            {reason.after}
-          </p>
-        ) : null}
+      <SecretRequestHeader
+        item={item}
+        labelFor={multiple ? undefined : inputId(0)}
+        privacyId={privacyId}
+      />
+      <SecretRequestBody>
+        <SecretRequestReason item={item} />
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {sources.length > 0 ? (
@@ -353,7 +260,7 @@ function PendingSecretRequestForm(props: {
                 inputs.map(field)
               ) : (
                 <InputGroup>
-                  {prefix !== null ? <SecretVariablePrefix prefix={prefix} /> : null}
+                  {prefix !== null ? <SecretInputPrefix mono>{prefix}</SecretInputPrefix> : null}
                   <InputGroupInput
                     id={inputId(0)}
                     font="mono"
@@ -390,106 +297,8 @@ function PendingSecretRequestForm(props: {
             </Button>
           </div>
         </div>
-        {error !== null ? (
-          <p id={errorId} role="alert" className="px-1 text-xs text-destructive">
-            {error}
-          </p>
-        ) : null}
-      </div>
-    </form>
-  );
-}
-
-/** The variable's name before the value; the title above shows it whole when this is cut. */
-function SecretVariablePrefix(props: { readonly prefix: string }) {
-  return (
-    <InputGroupAddon className="max-w-1/2 min-w-0 shrink-0">
-      <p className="min-w-0 truncate border-e border-border pe-3 font-mono text-sm text-muted-foreground">
-        {props.prefix}
-      </p>
-    </InputGroupAddon>
-  );
-}
-
-function SecretRequestField(props: {
-  readonly id: string;
-  readonly input: SecretRequestInput;
-  readonly label: string | undefined;
-  readonly prefix: string | null;
-  readonly value: string;
-  readonly disabled: boolean;
-  readonly invalid: boolean;
-  readonly describedBy: string;
-  readonly onChange: (value: string) => void;
-}) {
-  const { input } = props;
-  const gt = useGT();
-  const [revealed, setRevealed] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const masked = input.secret && !revealed;
-  const toggleRevealed = () => {
-    const field = inputRef.current;
-    const start = field?.selectionStart ?? null;
-    const end = field?.selectionEnd ?? null;
-    flushSync(() => setRevealed((current) => !current));
-    // After a click changes a focused input's type, Chromium moves the caret to the
-    // start unless the new type is laid out before the selection is restored.
-    field?.getBoundingClientRect();
-    field?.setSelectionRange(start, end);
-  };
-  const control = (
-    <InputGroup>
-      {props.prefix !== null ? <SecretVariablePrefix prefix={props.prefix} /> : null}
-      <InputGroupInput
-        ref={inputRef}
-        id={props.id}
-        // A CSS-masked text field still exposes its value to screen readers.
-        type={masked ? "password" : "text"}
-        autoComplete="off"
-        autoCorrect="off"
-        autoCapitalize="off"
-        spellCheck={false}
-        data-1p-ignore
-        data-lpignore="true"
-        data-bwignore
-        // Edge adds its own reveal button to password inputs; this field has its own toggle.
-        className="[&_input::-ms-reveal]:hidden"
-        placeholder={input.placeholder}
-        value={props.value}
-        disabled={props.disabled}
-        aria-invalid={props.invalid || undefined}
-        aria-describedby={props.describedBy}
-        onChange={(event) => props.onChange(event.currentTarget.value)}
-      />
-      {input.secret ? (
-        <InputGroupAddon align="inline-end">
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt`Show ${{ label: input.label }}`}
-            aria-pressed={revealed}
-            disabled={props.disabled}
-            // Keep focus, and the caret, in the input.
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={toggleRevealed}
-          >
-            {revealed ? <EyeOffIcon aria-hidden /> : <EyeIcon aria-hidden />}
-          </Button>
-        </InputGroupAddon>
-      ) : null}
-    </InputGroup>
-  );
-  if (props.label === undefined) return control;
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <label
-        htmlFor={props.id}
-        className="px-1 text-xs font-medium wrap-anywhere text-muted-foreground"
-      >
-        {props.label}
-      </label>
-      {control}
-    </div>
+        {error !== null ? <SecretRequestAlert id={errorId}>{error}</SecretRequestAlert> : null}
+      </SecretRequestBody>
+    </SecretRequestFrame>
   );
 }
