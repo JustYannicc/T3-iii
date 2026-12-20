@@ -6,7 +6,18 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 
-import { composerPromptLink } from "./copyPromptLink";
+import { composerPromptLink, promptLinkFor } from "./copyPromptLink";
+
+describe("promptLinkFor", () => {
+  it("links to the host's own /new, or the app's link in the desktop window, never a hosted app", () => {
+    const host = { protocol: "https:", origin: "https://host.example.test" };
+    expect(promptLinkFor("Fix it", undefined, host)).toBe(
+      "https://host.example.test/new?prompt=Fix+it",
+    );
+    const desktop = { protocol: "t3code:", origin: "null" };
+    expect(promptLinkFor("Fix it", undefined, desktop)).toBe("t3code://new?prompt=Fix+it");
+  });
+});
 
 describe("composerPromptLink", () => {
   it("shares a draft's context chips as their labels, as a sent message's link does", () => {

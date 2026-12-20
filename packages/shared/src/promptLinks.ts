@@ -212,14 +212,18 @@ export function withoutPromptLinkParams(search: string): string {
   return rest ? `?${rest}` : "";
 }
 
-export function buildNewThreadLink(input: {
+export interface NewThreadLinkInput {
   readonly prompt: string;
   readonly repository?: PromptLinkRepository | null;
   readonly provider?: string | null;
   readonly model?: string | null;
-  readonly origin?: string;
-}): string {
-  const url = new URL("/new", input.origin ?? DEFAULT_HOSTED_APP_URL);
+}
+
+/** `origin` is a T3 Code web app that opens the link at `/new`; there is no hosted default. */
+export function buildNewThreadLink(
+  input: NewThreadLinkInput & { readonly origin: string },
+): string {
+  const url = new URL("/new", input.origin);
   url.searchParams.set("prompt", input.prompt);
   if (input.repository) {
     const { host, path, url: repositoryUrl } = input.repository;
@@ -255,6 +259,12 @@ export function promptLinkAppPath(
       ? THREAD_PATH.exec(url.pathname)
       : null;
   return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
+}
+
+/** The app's own `scheme://new?…` link, which the desktop and mobile apps open in place. */
+export function buildNewThreadAppLink(input: NewThreadLinkInput, scheme = "t3code"): string {
+  const url = new URL(buildNewThreadLink({ ...input, origin: "https://app.invalid" }));
+  return promptLinkDeepLink(url.pathname + url.search, scheme);
 }
 
 export function promptLinkDeepLink(appPath: string, scheme = "t3code"): string {

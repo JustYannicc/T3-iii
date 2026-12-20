@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildNewThreadAppLink,
   buildNewThreadLink,
   parseNewThreadLink,
   parseThreadLinkPrompt,
@@ -121,9 +122,16 @@ describe("link round trips", () => {
       },
       provider: "claudeAgent",
       model: "opus",
+      origin: "https://host.example.test",
     });
-    const path = promptLinkAppPath(link);
+    expect(new URL(link).origin).toBe("https://host.example.test");
+    const path = promptLinkAppPath(link, "https://host.example.test");
     expect(path).toBe(new URL(link).pathname + new URL(link).search);
+    // The app's own link carries the same prompt, with no hosted app in between.
+    const appLink = buildNewThreadAppLink({ prompt: "Swear count & rating?" });
+    expect(appLink).toBe("t3code://new?prompt=Swear+count+%26+rating%3F");
+    expect(promptLinkAppPath(appLink)).toBe("/new?prompt=Swear+count+%26+rating%3F");
+    expect(buildNewThreadAppLink({ prompt: "go" }, "t3nitro")).toBe("t3nitro://new?prompt=go");
     expect(new URL(link).searchParams.get("repo")).toBe("https://bitbucket.org/pingdotgg/t3code");
     const parsed = parseNewThreadLink(new URL(link).search, {
       ...noSourceControl,

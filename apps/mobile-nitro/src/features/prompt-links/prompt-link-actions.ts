@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { buildNewThreadLink, type LinkedPrompt } from "@t3tools/shared/promptLinks";
+import { buildNewThreadAppLink, type LinkedPrompt } from "@t3tools/shared/promptLinks";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -55,6 +55,7 @@ export async function applyLinkedPromptToThreadDraft(
   if (index === 1) replaceDraftWithPrompt(ref, draftKey, prompt.text);
 }
 
+/** Only `t3nitro` reaches this app from the OS, so its links use that scheme. */
 export function copyPromptLink(prompt: string): void {
-  copyText(buildNewThreadLink({ prompt }));
+  copyText(buildNewThreadAppLink({ prompt }, "t3nitro"));
 }
