@@ -38,36 +38,22 @@ export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime
 
 export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:connection:connect-pairing-url",
-  concurrency: { mode: "singleFlight", key: (pairingUrl: string) => pairingUrl },
-  execute: (pairingUrl: string) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.registerPairing({ pairingUrl })),
-    ),
-});
-
-export const connectExpectedPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
-  label: "nitro:connection:connect-expected-pairing-url",
   concurrency: {
     mode: "singleFlight",
-    key: (input: { readonly pairingUrl: string; readonly expectedEnvironmentId: EnvironmentId }) =>
-      input.pairingUrl,
+    key: (input: ConnectPairingUrlInput) =>
+      JSON.stringify([input.pairingUrl, input.replaceHost === true]),
   },
-  execute: (input: {
-    readonly pairingUrl: string;
-    readonly expectedEnvironmentId: EnvironmentId;
-  }) =>
+  execute: (input: ConnectPairingUrlInput) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
     ),
 });
 
-export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
-  label: "nitro:connection:reaches-environment",
-  execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.reaches(input)),
-    ),
-});
+interface ConnectPairingUrlInput {
+  readonly pairingUrl: string;
+  /** The user confirmed replacing the one host this device controls. */
+  readonly replaceHost?: boolean;
+}
 
 export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:connection:pair-route-directly",

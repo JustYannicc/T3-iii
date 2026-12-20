@@ -15,6 +15,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
+import { SavedHostsSection } from "../connection/SavedHostsSection";
 import { splitEnvironmentSections } from "../connection/environmentSections";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -204,6 +205,7 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
+        <SavedHostsSection />
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>

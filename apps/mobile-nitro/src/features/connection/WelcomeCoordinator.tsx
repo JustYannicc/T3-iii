@@ -9,6 +9,7 @@ import {
   useNavigation,
 } from "nitro-ui-navigation";
 
+import { T3_CONNECT_ENABLED } from "../../cloud/config.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
 import { activeNavigationRouteAtom } from "../../navigation/rootNavigation.ts";
@@ -57,7 +58,8 @@ export function WelcomeCoordinator() {
   return (
     <PresentedGroup presentation="fullScreenModal" detents={[]} onDismiss={() => setVisible(false)}>
       <NavigationContainer>
-        <Stack.Navigator initialRouteName="Welcome">
+        {/* Without T3 Connect, pairing is the only way in. */}
+        <Stack.Navigator initialRouteName={T3_CONNECT_ENABLED ? "Welcome" : "AddEnvironment"}>
           <Stack.Screen name="Welcome" component={Welcome} options={{ headerShown: false }} />
           <Stack.Screen
             name="AddEnvironment"

@@ -1,9 +1,12 @@
 import * as Dialog from "../components/ui/Dialog";
+import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { getMessages, useMessages, msg, type Msg, type M } from "gt-react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -59,12 +62,17 @@ export interface PairingOutcome {
 export async function pairEnvironment(
   pairingUrl: string,
   expectedEnvironmentId?: EnvironmentId,
+  replaceHost?: true,
 ): Promise<PairingOutcome> {
   const m = await getMessages();
   const result = await runAtomCommand(
     appAtomRegistry,
     connectPairingUrlCommand,
-    { pairingUrl, ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }) },
+    {
+      pairingUrl,
+      ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
+      ...(replaceHost === undefined ? {} : { replaceHost }),
+    },
     { reportFailure: false },
   );
   if (AsyncResult.isSuccess(result)) {
@@ -72,6 +80,11 @@ export async function pairEnvironment(
     return { ok: true, error: null };
   }
   const error = Cause.squash(result.cause);
+  if (isHostBindingConflict(error)) {
+    return confirmHostReplacement(m, () =>
+      pairEnvironment(pairingUrl, expectedEnvironmentId, true),
+    );
+  }
   const message = errorDisplayMessage(error, m) ?? m(msg("Failed to pair with the environment."));
   if (
     error !== null &&
@@ -83,6 +96,46 @@ export async function pairEnvironment(
     return { ok: false, error: null };
   }
   return { ok: false, error: message };
+}
+
+const isConnectionBlockedError = Schema.is(ConnectionBlockedError);
+
+function isHostBindingConflict(error: unknown): boolean {
+  return isConnectionBlockedError(error) && error.failureCause === "host_binding_conflict";
+}
+
+function boundHostLabel(): string | null {
+  const bound = appAtomRegistry.get(environmentCatalog.hostBindingValueAtom);
+  if (Option.isNone(bound)) return null;
+  const entry =
+    appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(bound.value) ??
+    appAtomRegistry.get(environmentCatalog.heldEntriesValueAtom).get(bound.value);
+  return entry?.target.label ?? null;
+}
+
+/** Pairing another host replaces the one this device controls, so only the user may do it. */
+function confirmHostReplacement(
+  m: M,
+  retry: () => Promise<PairingOutcome>,
+): Promise<PairingOutcome> {
+  const name = boundHostLabel();
+  return new Promise((resolve) => {
+    Dialog.confirm({
+      title: name === null ? m(msg("Replace the current host?")) : m(msg`Replace ${{ name }}?`),
+      message:
+        name === null
+          ? m(
+              msg`This device controls one host. Pairing this one replaces it. Its saved pairing stays on this device until you forget it.`,
+            )
+          : m(
+              msg`This device controls one host. Pairing this one stops using ${{ name }}. Its saved pairing stays on this device until you forget it.`,
+            ),
+      confirmText: m(msg("Replace host")),
+      destructive: true,
+      onConfirm: () => void retry().then(resolve),
+      onCancel: () => resolve({ ok: false, error: null }),
+    });
+  });
 }
 
 const remoteEnvironmentProjections = createRemoteEnvironmentProjectionAtoms({

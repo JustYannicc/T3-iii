@@ -29,7 +29,11 @@ import {
   setPushRegistrationSession,
   unregisterPushDevice,
 } from "../features/notifications/pushRegistration.ts";
-import { CLERK_PUBLISHABLE_KEY, CLERK_RELAY_JWT_TEMPLATE } from "../cloud/config.ts";
+import {
+  CLERK_PUBLISHABLE_KEY,
+  CLERK_RELAY_JWT_TEMPLATE,
+  T3_CONNECT_ENABLED,
+} from "../cloud/config.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
@@ -65,7 +69,7 @@ export const availableRelayEnvironmentsAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("nitro:available-relay-environments"));
 
 /** False until Clerk has loaded the stored client, like Clerk's `isLoaded`. */
-export const cloudAccountLoadedAtom = Atom.make(false).pipe(
+export const cloudAccountLoadedAtom = Atom.make(!T3_CONNECT_ENABLED).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:cloud-account-loaded"),
 );
@@ -175,6 +179,7 @@ function restoreClerkSession(): Promise<void> {
 
 /** Configures Clerk and restores a stored session. Call once at app start; later calls share it. */
 export function startCloudAccount(): Promise<void> {
+  if (!T3_CONNECT_ENABLED) return Promise.resolve();
   ensureRetryOnActive();
   started ??= restoreClerkSession()
     .then(() => {
@@ -198,6 +203,7 @@ export async function presentCloudAccount(
   onAccountSignedIn?: (accountId: string) => void,
   onDismiss?: () => void,
 ): Promise<void> {
+  if (!T3_CONNECT_ENABLED) return;
   await startCloudAccount();
   const before = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
   nativeClerk().presentAccount(

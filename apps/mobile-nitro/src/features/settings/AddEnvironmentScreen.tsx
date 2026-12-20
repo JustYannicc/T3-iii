@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { hasRelayRoute } from "@t3tools/client-runtime/connection";
+import { ConnectionBlockedError, hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -12,7 +14,12 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { connectPairingUrl, environmentPresentations } from "../../state/environments.ts";
+import { T3_CONNECT_ENABLED } from "../../cloud/config.ts";
+import {
+  connectPairingUrl,
+  environmentCatalog,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -25,12 +32,48 @@ import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { CloudEnvironmentRows } from "./EnvironmentRows.tsx";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing.ts";
+import { SavedHostsSection } from "./SavedHostsSection.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 const SCAN_CARD_HEIGHT = 250;
 const SCAN_RETICLE_SIZE = 150;
 const SCAN_RETICLE_TOP = 36;
 const SCAN_RETICLE_RADIUS = 28;
+
+const isConnectionBlockedError = Schema.is(ConnectionBlockedError);
+
+function isHostBindingConflict(error: unknown): boolean {
+  return isConnectionBlockedError(error) && error.failureCause === "host_binding_conflict";
+}
+
+function boundHostLabel(): string | null {
+  const bound = appAtomRegistry.get(environmentCatalog.hostBindingValueAtom);
+  if (Option.isNone(bound)) return null;
+  const entry =
+    appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(bound.value) ??
+    appAtomRegistry.get(environmentCatalog.heldEntriesValueAtom).get(bound.value);
+  return entry?.target.label ?? null;
+}
+
+/** Pairing another host replaces the one this device controls, so only the user may do it. */
+async function confirmHostReplacement(): Promise<boolean> {
+  const name = boundHostLabel();
+  const choice = await showAlert(
+    name === null ? mNow(msg("Replace the current host?")) : mNow(msg`Replace ${{ name }}?`),
+    name === null
+      ? mNow(
+          msg`This device controls one host. Pairing this one replaces it. Its saved pairing stays on this device until you forget it.`,
+        )
+      : mNow(
+          msg`This device controls one host. Pairing this one stops using ${{ name }}. Its saved pairing stays on this device until you forget it.`,
+        ),
+    [
+      { title: mNow(msg("Cancel")), style: "cancel" },
+      { title: mNow(msg("Replace host")), style: "destructive" },
+    ],
+  );
+  return choice === 1;
+}
 
 function firstError(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
@@ -61,7 +104,7 @@ export function AddEnvironmentScreen() {
   const [cameraGranted, setCameraGranted] = useState(() => cameraPermission() === "granted");
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const loaded = useAtomValue(cloudAccountLoadedAtom);
-  const showSignIn = !signedIn && params?.mode !== "direct";
+  const showSignIn = T3_CONNECT_ENABLED && !signedIn && params?.mode !== "direct";
   const signInFirst = showSignIn && !linkedPairingUrl;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
@@ -122,23 +165,33 @@ export function AddEnvironmentScreen() {
     }
   };
 
+  const pair = async (pairingUrl: string, replaceHost?: true): Promise<void> => {
+    const result = await runAtomCommand(appAtomRegistry, connectPairingUrl, {
+      pairingUrl,
+      ...(replaceHost === undefined ? {} : { replaceHost }),
+    });
+    if (!mountedRef.current) return;
+    if (result._tag !== "Success") {
+      if (isHostBindingConflict(Cause.squash(result.cause))) {
+        if (await confirmHostReplacement()) return pair(pairingUrl, true);
+        if (mountedRef.current) setConnecting(false);
+        return;
+      }
+      setConnecting(false);
+      setError(firstError(result.cause));
+      return;
+    }
+    setConnecting(false);
+    if (!navigation.isFocused()) return;
+    navigation.goBack();
+  };
+
   const submit = () => {
     if (connectDisabled) return;
     dismissKeyboard();
     setConnecting(true);
     setError(null);
-    void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
-      (result) => {
-        if (!mountedRef.current) return;
-        setConnecting(false);
-        if (result._tag !== "Success") {
-          setError(firstError(result.cause));
-          return;
-        }
-        if (!navigation.isFocused()) return;
-        navigation.goBack();
-      },
-    );
+    void pair(buildPairingUrl(host, code));
   };
 
   const cameraActive = cameraGranted && !scannerPaused;
@@ -307,8 +360,9 @@ export function AddEnvironmentScreen() {
           </Text>
         </View>
 
-        {signedIn ? <T3ConnectSection key="connect" /> : null}
+        {T3_CONNECT_ENABLED && signedIn ? <T3ConnectSection key="connect" /> : null}
         {!signInFirst ? signIn : null}
+        <SavedHostsSection key="saved-hosts" />
       </ScrollPage>
     </View>
   );

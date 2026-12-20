@@ -2238,6 +2238,15 @@
   "f7d8ba2f9ab16c15": "Copiar relatório",
   "3ec5fb24a1d31358": "Limpar",
   "2175b734b4bd7172": "Relatório",
+  "a49efa2cc9d508cd": "Substituir o host atual?",
+  "ca8ef096abf936c5": ["Substituir ", ["name"], "?"],
+  "4ac2a4364299c773": "Este dispositivo controla um host. Parear este o substitui. O pareamento salvo continua neste dispositivo até você esquecê-lo.",
+  "348783986a5ff58e": [
+    "Este dispositivo controla um host. Parear este deixa de usar ",
+    ["name"],
+    ". O pareamento salvo continua neste dispositivo até você esquecê-lo."
+  ],
+  "0868cdd440ac3166": "Substituir host",
   "8250168b4848d840": "É necessário acesso à câmera",
   "48a6fa34da982072": "Permita o acesso ao microfone nos ajustes para gravar vídeos com som.",
   "9d66c6d090b00f0d": "O acesso à câmera foi negado para este app. Abra os Ajustes para permitir.",
@@ -2648,6 +2657,11 @@
   "51a4f2af5676c203": ["Entrar com ", ["method"]],
   "dee7577532a78229": "Trocar de conta",
   "d2c60c72dce56502": "Entrar",
+  "853a79de0610ae31": "Usar este host",
+  "a28125164cb1bd56": ["Usar em vez de ", ["name"]],
+  "fe2704928c9f0189": "Esquecer",
+  "12123e061e170ee4": "Hosts salvos",
+  "c898367838de7fb3": "Este dispositivo controla um host. Esses hosts salvos ficam desativados até você escolher um.",
   "e0aa6fd386bfdbbc": "Nova thread a cada execução",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3789,7 +3803,6 @@
   "a7035bda0397843c": "Não foi possível cancelar a movimentação",
   "25acf871e04fd9e1": ["Será movida para ", ["machine"], " quando este turno terminar"],
   "9fc74d4e879282e0": ["Movendo para ", ["machine"], "…"],
-  "85c008045c774474": ["Conectando a ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Esta thread continua em ", ["machine"]],
   "8b89c0dbe806dc05": ["Não foi possível mover para ", ["machine"]],
   "baf64071cc2e04c5": "Enviar uma mensagem a mantém aqui.",
@@ -11314,57 +11327,6 @@
   "5aecefdf7630f733": "Toque para escanear",
   "230a7de3117292db": "Ou use o relay gerenciado",
   "5883004554464d02": "Fechar ambientes",
-  "83a931e05f64c696": ["Vincular várias máquinas a ", ["environment"], "…"],
-  "613383a88d730855": "Vincular vários ambientes",
-  "9a39c49efb0558f8": [
-    "Não foi possível verificar quais máquinas já estão vinculadas, então nenhuma pode ser escolhida: ",
-    ["error"]
-  ],
-  "ca4c9a2f87404e30": "Máquinas",
-  "84612fadbee54841": "Vinculada",
-  "dbc792cc6573e39b": [
-    [
-      "linked",
-      "plural",
-      {
-        "one": [0, " máquina vinculada."],
-        "other": [0, " máquinas vinculadas."]
-      }
-    ]
-  ],
-  "63f700e941af192e": [
-    ["linked"],
-    " de ",
-    ["total"],
-    " vinculadas. As que falharam continuam selecionadas para você tentar de novo."
-  ],
-  "d0b7b6ce548dcd16": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Vincular ", 0, " máquina"],
-        "other": ["Vincular ", 0, " máquinas"]
-      }
-    ]
-  ],
-  "b550d04490078bda": "Os agentes daqui poderão então iniciar threads em cada máquina escolhida, enviar mensagens e aguardá-las. Cada vínculo aparece em Clientes autorizados em Compartilhamento e acesso da respectiva máquina, onde pode ser revogado.",
-  "c2553b323479499a": "Este app não conhece outras máquinas. Adicione-as primeiro em Ambientes.",
-  "03860d65c4052ab5": "Verificando quais máquinas já estão vinculadas…",
-  "78258a630e2c20fe": ["Vinculado a partir de ", ["environment"]],
-  "795a90347cecb382": "Expirado. Vincule novamente com um novo código de pareamento.",
-  "5b60debdda719afc": "Sem resposta no momento.",
-  "03620c7b7897054d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Expira em ", ["count"], " dia"],
-        "other": ["Expira em ", ["count"], " dias"]
-      }
-    ]
-  ],
-  "b76bd86598f18228": "Acessível",
   "4c6b2d924da2c94d": "Nenhum ambiente conectado ainda.",
   "28494052dfb4647a": [
     "Toque em ",
@@ -12632,10 +12594,8 @@
   ],
   "5d3da5cb08b16c80": ["Não foi possível carregar a saída: ", ["error"]],
   "e9f53146af220eef": "Conectar para interagir",
-  "46825d7858411a48": [["label"], " não está acessível a partir deste dispositivo"],
   "0014ce0aaf1bd68a": "Somente leitura",
   "048b8a737af895ac": "Ainda não há nada nesta thread.",
-  "d148218513d9950a": "Entre em uma rede em que ele esteja, como a rede Tailscale dele, e tente novamente. Você pode continuar lendo aqui.",
   "182f9f0359f6e72d": [["denial"], " Mude o modo desta thread para continuar."],
   "15fbf832826c8bb5": ["Mudar para ", ["mode"]],
   "191fbce0f977ee6b": "App",
@@ -14180,6 +14140,7 @@
   "392aee0f679754d8": "Você saiu do T3 Connect durante o pareamento.",
   "7277ba8fdbec9bf4": "pareado diretamente",
   "e5b172ccc7d67441": "Pareado diretamente",
+  "d141230457f6f2ea": "Pareie novamente para usar este host",
   "58e50732a57c3e94": "Removido quando você sai do T3 Connect ou troca de conta.",
   "5a6ecd53c23f1ef1": [["address"], " · pareado diretamente"],
   "d26940b4c84bc412": "Não foi possível parear diretamente",

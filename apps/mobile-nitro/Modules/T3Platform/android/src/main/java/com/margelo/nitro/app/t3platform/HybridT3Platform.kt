@@ -726,6 +726,8 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
 private object AndroidStartupPrefetch {
   private const val CATALOG_KEY = "t3code.connection-catalog.v1"
+  // The one host this app controls (src/connection/hostBinding.ts); nothing else is contacted.
+  private const val HOST_BINDING_KEY = "t3code.host-binding.v1"
   private const val PREFETCH_TTL_MS = 5_000L
   private const val MAX_PREFETCH_HOSTS = 4
 
@@ -747,8 +749,13 @@ private object AndroidStartupPrefetch {
 
   fun start(appContext: Context) {
     executor.execute {
+      val boundEnvironmentId = runCatching {
+        AndroidSecureStore.getWithContext(appContext, HOST_BINDING_KEY)
+          ?.let { JSONObject(it).optString("environmentId") }
+          ?.takeIf { it.isNotEmpty() }
+      }.getOrNull() ?: return@execute
       val raw = AndroidSecureStore.getWithContext(appContext, CATALOG_KEY) ?: return@execute
-      val urls = extractDescriptorUrls(raw)
+      val urls = extractDescriptorUrls(raw, boundEnvironmentId)
       for (url in urls.take(MAX_PREFETCH_HOSTS)) {
         beginPrefetch(url)
       }
@@ -803,7 +810,7 @@ private object AndroidStartupPrefetch {
     }
   }
 
-  private fun extractDescriptorUrls(raw: String): List<String> = try {
+  private fun extractDescriptorUrls(raw: String, boundEnvironmentId: String): List<String> = try {
     val json = JSONObject(raw)
     val disabled = HashSet<String>()
     json.optJSONArray("disabledEnvironmentIds")?.let { arr ->
@@ -814,6 +821,8 @@ private object AndroidStartupPrefetch {
       for (i in 0 until arr.length()) {
         val p = arr.optJSONObject(i) ?: continue
         if (p.optString("_tag") != "BearerConnectionProfile") continue
+        // Only routes this device paired directly; not ones T3 Connect found or signed in.
+        if (p.has("learned") || p.has("authorization") || p.has("pairedOver")) continue
         val connId = p.optString("connectionId")
         val httpBase = p.optString("httpBaseUrl")
         if (connId.isNotEmpty() && httpBase.isNotEmpty()) profileById[connId] = httpBase
@@ -826,7 +835,7 @@ private object AndroidStartupPrefetch {
         val t = arr.optJSONObject(i) ?: continue
         if (t.optString("_tag") != "BearerConnectionTarget") continue
         val envId = t.optString("environmentId")
-        if (envId.isEmpty() || disabled.contains(envId)) continue
+        if (envId != boundEnvironmentId || disabled.contains(envId)) continue
         val connId = t.optString("connectionId")
         val base = profileById[connId] ?: continue
         val resolved = runCatching {

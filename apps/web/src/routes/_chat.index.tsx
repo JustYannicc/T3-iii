@@ -13,6 +13,7 @@ import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
+import { showsUnpairedHome } from "../components/HostedEmptyState.logic";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
@@ -40,18 +41,22 @@ function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
   const held = useAtomValue(environmentCatalog.heldEntriesValueAtom);
+  const [startupDeadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
+  const startupTimedOut = useDeadlinePassed(environments.length === 0 ? startupDeadline : null);
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
   }
-  // The page's own host answered but is held: the bound host is gone or the binding cannot be
-  // read. Nothing connects until the user pairs or picks a host. Before that host answers, the
-  // page is still starting, not unpaired.
   if (
-    isReady &&
-    environments.length === 0 &&
-    [...held.values()].some((entry) => entry.target._tag === "PrimaryConnectionTarget")
+    showsUnpairedHome({
+      isReady,
+      listedHosts: environments.length,
+      pageHostHeld: [...held.values()].some(
+        (entry) => entry.target._tag === "PrimaryConnectionTarget",
+      ),
+      startupTimedOut,
+    })
   ) {
     return <HostedEmptyState />;
   }

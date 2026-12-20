@@ -2247,6 +2247,15 @@
   "f7d8ba2f9ab16c15": "Copier le rapport",
   "3ec5fb24a1d31358": "Effacer",
   "2175b734b4bd7172": "Rapport",
+  "a49efa2cc9d508cd": "Remplacer l’hôte actuel ?",
+  "ca8ef096abf936c5": ["Remplacer ", ["name"], " ?"],
+  "4ac2a4364299c773": "Cet appareil contrôle un seul hôte. Associer celui-ci le remplace. Son association enregistrée reste sur cet appareil jusqu’à ce que vous l’oubliiez.",
+  "348783986a5ff58e": [
+    "Cet appareil contrôle un seul hôte. Associer celui-ci arrête d’utiliser ",
+    ["name"],
+    ". Son association enregistrée reste sur cet appareil jusqu’à ce que vous l’oubliiez."
+  ],
+  "0868cdd440ac3166": "Remplacer l’hôte",
   "8250168b4848d840": "Accès à l’appareil photo requis",
   "48a6fa34da982072": "Autorisez l’accès au microphone dans les réglages pour enregistrer des vidéos avec le son.",
   "9d66c6d090b00f0d": "L’accès à l’appareil photo a été refusé pour cette app. Ouvrez les Réglages pour l’activer.",
@@ -2657,6 +2666,11 @@
   "51a4f2af5676c203": ["Se connecter avec ", ["method"]],
   "dee7577532a78229": "Changer de compte",
   "d2c60c72dce56502": "Se connecter",
+  "853a79de0610ae31": "Utiliser cet hôte",
+  "a28125164cb1bd56": ["Utiliser à la place de ", ["name"]],
+  "fe2704928c9f0189": "Oublier",
+  "12123e061e170ee4": "Hôtes enregistrés",
+  "c898367838de7fb3": "Cet appareil contrôle un seul hôte. Ces hôtes enregistrés restent désactivés jusqu’à ce que vous en choisissiez un.",
   "e0aa6fd386bfdbbc": "Nouveau fil à chaque exécution",
   "8ff45796457632f4": ["Fil ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3808,7 +3822,6 @@
   "a7035bda0397843c": "Impossible d’annuler le déplacement",
   "25acf871e04fd9e1": ["Déplacement vers ", ["machine"], " à la fin de ce tour"],
   "9fc74d4e879282e0": ["Déplacement vers ", ["machine"], "…"],
-  "85c008045c774474": ["Connexion à ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ce fil se poursuit sur ", ["machine"]],
   "8b89c0dbe806dc05": ["Impossible de déplacer vers ", ["machine"]],
   "baf64071cc2e04c5": "Envoyer un message le garde ici.",
@@ -11377,57 +11390,6 @@
   "5aecefdf7630f733": "Touchez pour scanner",
   "230a7de3117292db": "Ou utilisez le relais géré",
   "5883004554464d02": "Fermer les environnements",
-  "83a931e05f64c696": ["Associer plusieurs machines à ", ["environment"], "…"],
-  "613383a88d730855": "Associer plusieurs environnements",
-  "9a39c49efb0558f8": [
-    "Impossible de vérifier quelles machines sont déjà associées ; aucune ne peut donc être choisie : ",
-    ["error"]
-  ],
-  "ca4c9a2f87404e30": "Machines",
-  "84612fadbee54841": "Associée",
-  "dbc792cc6573e39b": [
-    [
-      "linked",
-      "plural",
-      {
-        "one": [0, " machine associée."],
-        "other": [0, " machines associées."]
-      }
-    ]
-  ],
-  "63f700e941af192e": [
-    ["linked"],
-    " sur ",
-    ["total"],
-    " associées. Celles qui ont échoué restent sélectionnées pour que vous puissiez réessayer."
-  ],
-  "d0b7b6ce548dcd16": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Associer ", 0, " machine"],
-        "other": ["Associer ", 0, " machines"]
-      }
-    ]
-  ],
-  "b550d04490078bda": "Les agents d’ici pourront alors lancer des fils sur chaque machine choisie, leur envoyer des messages et les attendre. Chaque association apparaît sous Clients autorisés dans Partage et accès de la machine concernée, où elle peut être révoquée.",
-  "c2553b323479499a": "Cette app ne connaît aucune autre machine. Ajoutez-les d’abord dans Environnements.",
-  "03860d65c4052ab5": "Vérification des machines déjà associées…",
-  "78258a630e2c20fe": ["Associé depuis ", ["environment"]],
-  "795a90347cecb382": "Expirée. Associez-la à nouveau avec un nouveau code d’appairage.",
-  "5b60debdda719afc": "Ne répond pas pour le moment.",
-  "03620c7b7897054d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Expire dans ", ["count"], " jour"],
-        "other": ["Expire dans ", ["count"], " jours"]
-      }
-    ]
-  ],
-  "b76bd86598f18228": "Joignable",
   "4c6b2d924da2c94d": "Aucun environnement connecté pour l’instant.",
   "28494052dfb4647a": [
     "Touchez ",
@@ -12695,10 +12657,8 @@
   ],
   "5d3da5cb08b16c80": ["Impossible de charger la sortie : ", ["error"]],
   "e9f53146af220eef": "Se connecter pour interagir",
-  "46825d7858411a48": [["label"], " n’est pas accessible depuis cet appareil"],
   "0014ce0aaf1bd68a": "Lecture seule",
   "048b8a737af895ac": "Rien dans ce fil pour l’instant.",
-  "d148218513d9950a": "Rejoignez un réseau sur lequel il se trouve, comme son réseau Tailscale, puis réessayez. Vous pouvez continuer à lire ici.",
   "182f9f0359f6e72d": [["denial"], " Changez le mode de ce fil pour continuer."],
   "15fbf832826c8bb5": ["Passer en ", ["mode"]],
   "191fbce0f977ee6b": "App",
@@ -14237,6 +14197,7 @@
   "392aee0f679754d8": "Vous vous êtes déconnecté de T3 Connect pendant l’association.",
   "7277ba8fdbec9bf4": "associé directement",
   "e5b172ccc7d67441": "Associé directement",
+  "d141230457f6f2ea": "Associez de nouveau pour utiliser cet hôte",
   "58e50732a57c3e94": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",

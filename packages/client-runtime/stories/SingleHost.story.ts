@@ -283,6 +283,11 @@ describe("Spec: Single-host clients", () => {
             ]);
         }),
       ),
+      expectBlocked(
+        "a reorder that leaves out a listed route is still refused",
+        (state) => state.registry().reorderRoutes(mixed.environmentId, []),
+        { _tag: "ConnectionBlockedError", reason: "configuration" },
+      ),
       Story.do("both routes stay saved", (state) => {
         expect(state.storage.targetsByEnv.get(mixed.environmentId)).toHaveLength(2);
       }),

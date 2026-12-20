@@ -119,6 +119,8 @@ public final class T3StartupPrefetch: @unchecked Sendable {
 
   private static let keychainService = "com.t3tools.nitrotrial.secure-store"
   private static let catalogKey = "t3code.connection-catalog.v1"
+  // The one host this app controls (src/connection/hostBinding.ts); nothing else is contacted.
+  private static let hostBindingKey = "t3code.host-binding.v1"
   private static let prefetchTTL: TimeInterval = 5.0
   private static let maxPrefetchHosts = 4
   private static let launchLog = OSLog(subsystem: "com.t3tools.nitrotrial", category: .pointsOfInterest)
@@ -157,8 +159,10 @@ public final class T3StartupPrefetch: @unchecked Sendable {
 
   public func start() {
     DispatchQueue.global(qos: .userInitiated).async { [self] in
-      guard let raw = readCatalogRaw() else { return }
-      let targets = Self.directTargets(fromCatalogJson: raw)
+      guard let boundEnvironmentId = Self.readBoundEnvironmentId(),
+        let raw = readCatalogRaw()
+      else { return }
+      let targets = Self.directTargets(fromCatalogJson: raw, boundEnvironmentId: boundEnvironmentId)
       guard !targets.isEmpty else { return }
       for target in targets.prefix(Self.maxPrefetchHosts) {
         self.beginPrefetch(target: target)
@@ -222,6 +226,24 @@ public final class T3StartupPrefetch: @unchecked Sendable {
       return nil
     }
     return entry.socket
+  }
+
+  private static func readBoundEnvironmentId() -> String? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.keychainService,
+      kSecAttrAccount as String: Self.hostBindingKey,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var result: AnyObject?
+    guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+      let data = result as? Data,
+      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let environmentId = json["environmentId"] as? String,
+      !environmentId.isEmpty
+    else { return nil }
+    return environmentId
   }
 
   private func readCatalogRaw() -> String? {
@@ -370,7 +392,10 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     return components.string ?? url
   }
 
-  private static func directTargets(fromCatalogJson raw: String) -> [DirectTarget] {
+  private static func directTargets(
+    fromCatalogJson raw: String,
+    boundEnvironmentId: String
+  ) -> [DirectTarget] {
     guard let data = raw.data(using: .utf8),
       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { return [] }
@@ -379,7 +404,9 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     let profiles = (json["profiles"] as? [[String: Any]]) ?? []
     var profileById: [String: (httpBaseUrl: String, wsBaseUrl: String?)] = [:]
     for profile in profiles {
+      // Only routes this device paired directly; not ones T3 Connect found or signed in.
       guard profile["_tag"] as? String == "BearerConnectionProfile",
+        profile["learned"] == nil, profile["authorization"] == nil, profile["pairedOver"] == nil,
         let connectionId = profile["connectionId"] as? String,
         let httpBaseUrl = profile["httpBaseUrl"] as? String
       else { continue }
@@ -403,6 +430,7 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     for target in targets {
       guard target["_tag"] as? String == "BearerConnectionTarget",
         let environmentId = target["environmentId"] as? String,
+        environmentId == boundEnvironmentId,
         !disabled.contains(environmentId),
         let connectionId = target["connectionId"] as? String,
         let profile = profileById[connectionId],

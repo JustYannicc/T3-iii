@@ -1,5 +1,8 @@
 import {
   ConnectionBlockedError,
+  ConnectionHostPolicy,
+  HOST_BINDING_KEY,
+  makeHostBindingStore,
   ConnectionTransientError,
   Connectivity,
   Wakeups,
@@ -26,6 +29,7 @@ import {
   onAppStateChange,
   onNetworkPathChange,
 } from "../platform/deviceSignals.ts";
+import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
@@ -212,11 +216,29 @@ const layerPlatformConnectionSource = Layer.succeed(
   PlatformConnectionSource.PlatformConnectionSource.of({ registrations: Stream.empty }),
 );
 
+// The keychain can refuse; the message is all the binding store reports.
+const fromKeychain = <A>(run: () => A) =>
+  Effect.try({
+    try: run,
+    catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+  });
+
+/** This fork's app views and controls exactly one directly paired host. */
+const layerHostPolicy = Layer.succeed(ConnectionHostPolicy, {
+  _tag: "SingleHost",
+  binding: makeHostBindingStore({
+    get: fromKeychain(() => t3Platform().getSecureItem(HOST_BINDING_KEY) ?? null),
+    set: (value) => fromKeychain(() => t3Platform().setSecureItem(HOST_BINDING_KEY, value)),
+    remove: fromKeychain(() => t3Platform().removeSecureItem(HOST_BINDING_KEY)),
+  }),
+});
+
 export const layer = Layer.mergeAll(
   layerConnectivity,
   layerWakeups,
   layerCapabilities,
   layerPlatformConnectionSource,
+  layerHostPolicy,
   EnvironmentCache.layer,
   EnvironmentCache.queryStoreLayer,
   EnvironmentOwnedData.layer,

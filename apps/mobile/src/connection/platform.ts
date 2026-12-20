@@ -1,6 +1,9 @@
 import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
 import {
   ConnectionBlockedError,
+  ConnectionHostPolicy,
+  HOST_BINDING_KEY,
+  makeHostBindingStore,
   ConnectionTransientError,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
@@ -20,6 +23,7 @@ import { AppState } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
+import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
@@ -179,6 +183,20 @@ const layerPlatformConnectionSource = Layer.succeed(
 
 const layerProvidedConnectionStorage = ConnectionStorage.layer.pipe(Layer.provide(Runtime.layer));
 const layerProvidedCapabilities = layerCapabilities.pipe(Layer.provide(Runtime.layer));
+// This fork's app views and controls exactly one directly paired host.
+const layerProvidedHostBinding = Layer.effect(
+  ConnectionHostPolicy,
+  MobileSecureStorage.MobileSecureStorage.pipe(
+    Effect.map((storage) => ({
+      _tag: "SingleHost" as const,
+      binding: makeHostBindingStore({
+        get: storage.getItem(HOST_BINDING_KEY),
+        set: (value) => storage.setItem(HOST_BINDING_KEY, value),
+        remove: storage.removeItem(HOST_BINDING_KEY),
+      }),
+    })),
+  ),
+).pipe(Layer.provide(Runtime.layer));
 
 type ConnectionPlatformLayerSource =
   | typeof layerProvidedConnectionStorage
@@ -187,6 +205,7 @@ type ConnectionPlatformLayerSource =
   | typeof layerWakeups
   | typeof layerProvidedCapabilities
   | typeof layerPlatformConnectionSource
+  | typeof layerProvidedHostBinding
   | typeof EnvironmentOwnedDataCleanup.layer;
 
 export const layer: Layer.Layer<
@@ -200,5 +219,6 @@ export const layer: Layer.Layer<
   layerWakeups,
   layerProvidedCapabilities,
   layerPlatformConnectionSource,
+  layerProvidedHostBinding,
   EnvironmentOwnedDataCleanup.layer,
 );
