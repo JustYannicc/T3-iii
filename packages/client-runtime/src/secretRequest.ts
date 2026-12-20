@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
+  KeptSecretName,
   SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
@@ -18,6 +19,21 @@ export type SecretRequestItem = Extract<
   { readonly type: "secret_request" }
 >;
 
+/** Where a keep card's key will be used: the service, then the site and account it names. */
+export const secretRequestKeepTarget = (
+  target: Pick<NonNullable<SecretRequestItem["keep"]>, "service" | "site" | "account">,
+) => [target.service, target.site, target.account].filter((part) => part !== undefined).join(" · ");
+
+const isKeptSecretName = Schema.is(KeptSecretName);
+
+/** What a person types as a kept key's name, as the name it will be saved under. */
+export const keptSecretNameDraft = (text: string) =>
+  text
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_")
+    .replace(/[^A-Z0-9_]/g, "")
+    .slice(0, 64);
+
 export const secretRequestPrivacyLabel = (
   item: Pick<SecretRequestItem, "delivery">,
   resolve: M = mSource,
@@ -28,18 +44,22 @@ export const secretRequestPrivacyLabel = (
 
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
 export const secretRequestPrivacyNote = (
-  item: Pick<SecretRequestItem, "delivery" | "fields">,
+  item: Pick<SecretRequestItem, "delivery" | "fields" | "keep">,
   resolve: M = mSource,
 ) =>
-  item.delivery !== "file"
-    ? resolve(msg("Stored securely, never shown to the agent"))
-    : item.fields === undefined
-      ? resolve(
-          msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
-        )
-      : resolve(
-          msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
-        );
+  item.keep !== undefined
+    ? resolve(
+        msg`Kept by your secret provider for ${{ service: item.keep.service }}, which uses it for you. Never shown to the agent.`,
+      )
+    : item.delivery !== "file"
+      ? resolve(msg("Stored securely, never shown to the agent"))
+      : item.fields === undefined
+        ? resolve(
+            msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
+          )
+        : resolve(
+            msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
+          );
 const SECRET_REQUEST_DEFAULT_PLACEHOLDER = msg("Paste the secret");
 
 export interface SecretRequestInput {
@@ -189,7 +209,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus">,
+  item: Pick<SecretRequestItem, "secretStatus" | "kept">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
 ): SecretRequestDisplay {
@@ -205,7 +225,12 @@ export function secretRequestDisplay(
       return {
         kind: "answered",
         outcome: "saved",
-        label: resolve(msg("Saved securely and kept private")),
+        label:
+          item.kept === undefined
+            ? resolve(msg("Saved securely and kept private"))
+            : resolve(
+                msg`Kept as ${{ name: item.kept.name }} for ${{ target: secretRequestKeepTarget(item.kept) }}`,
+              ),
       };
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };
@@ -296,15 +321,31 @@ export type SecretRequestReply =
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
   /** Single-value cards only: the server reads it through `source`. */
   | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
+  /** Keep cards only: the provider keeps `value` as `name`. */
+  | { readonly type: "keep"; readonly name: string; readonly value: string }
+  /** Keep cards only: lend a key the person found. */
+  | { readonly type: "pick"; readonly name: string }
   | { readonly type: "decline" };
 
 /** Null until every required input (and at least one) has a value, or while a reference is not `source`'s syntax. */
 export function secretRequestAnswerInput(
-  item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
+  item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields" | "keep">,
   answer: SecretRequestReply,
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
   if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
+  // A keep card takes only a kept or picked key; any other card never keeps one.
+  if ((item.keep !== undefined) !== (answer.type === "keep" || answer.type === "pick")) return null;
+  if (answer.type === "keep" || answer.type === "pick") {
+    if (!isKeptSecretName(answer.name)) return null;
+    if (answer.type === "pick") {
+      return { ...base, answer: { type: "pick", name: answer.name } };
+    }
+    const secret = answer.value.trim();
+    return secret.length === 0
+      ? null
+      : { ...base, answer: { type: "keep", name: answer.name, secret } };
+  }
   if (answer.type === "reference") {
     const reference =
       item.fields === undefined

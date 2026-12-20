@@ -2167,6 +2167,11 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
+    // Names only, for the keep card the person is searching from.
+    findKeptSecrets: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:find-kept",
+      tag: WS_METHODS.secretsFindKept,
+    }),
     storePastedSecret: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secrets:store-pasted",
       tag: WS_METHODS.secretsStorePasted,

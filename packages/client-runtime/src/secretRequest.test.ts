@@ -17,6 +17,7 @@ import {
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   configuredSecretSources,
+  keptSecretNameDraft,
 } from "./secretRequest.ts";
 
 describe("secretRequestDisplay", () => {
@@ -307,5 +308,48 @@ describe("detectPastedSecret", () => {
     ]) {
       expect(detectPastedSecret(text), text).toBeNull();
     }
+  });
+});
+
+describe("keep cards", () => {
+  const keep = { service: "example-api", account: "main" } as const;
+  const card = { id: "item", threadId: "thread", label: "Example key", keep } as const;
+  const ids = { threadId: "thread", turnItemId: "item" };
+
+  it("answer only with a kept or picked key under a valid name, and plain cards never keep", () => {
+    expect(
+      secretRequestAnswerInput(card as never, { type: "keep", name: "EXAMPLE_KEY", value: " v " }),
+    ).toEqual({ ...ids, answer: { type: "keep", name: "EXAMPLE_KEY", secret: "v" } });
+    expect(secretRequestAnswerInput(card as never, { type: "pick", name: "EXAMPLE_KEY" })).toEqual({
+      ...ids,
+      answer: { type: "pick", name: "EXAMPLE_KEY" },
+    });
+    expect(
+      secretRequestAnswerInput(card as never, { type: "keep", name: "example", value: "v" }),
+    ).toBe(null);
+    expect(secretRequestAnswerInput(card as never, { type: "save", values: { "": "v" } })).toBe(
+      null,
+    );
+    expect(
+      secretRequestAnswerInput({ ...card, keep: undefined } as never, {
+        type: "pick",
+        name: "EXAMPLE_KEY",
+      }),
+    ).toBe(null);
+    expect(secretRequestAnswerInput(card as never, { type: "decline" })).toEqual({
+      ...ids,
+      answer: { type: "decline" },
+    });
+  });
+
+  it("type names as they will be saved, and show where the key went", () => {
+    expect(keptSecretNameDraft("openai api-key!")).toBe("OPENAI_API_KEY");
+    expect(
+      secretRequestDisplay(
+        { secretStatus: "saved", kept: { name: "EXAMPLE_KEY", ...keep, account: "work" } } as never,
+        "local",
+      ),
+    ).toMatchObject({ label: "Kept as EXAMPLE_KEY for example-api · work" });
+    expect(secretRequestPrivacyNote(card as never)).toContain("Never shown to the agent");
   });
 });
