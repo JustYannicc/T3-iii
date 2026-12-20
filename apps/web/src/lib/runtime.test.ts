@@ -24,9 +24,10 @@ describe("web runtime relay telemetry policy", () => {
       exports: false,
     },
     {
+      // This fork never sends traces to the hosted relay, even when the build names one.
       surface: "desktop enabled",
       desktopBridge: { getRelayTelemetryEnabled: () => true },
-      exports: true,
+      exports: false,
     },
     {
       surface: "desktop opt-out found in the login shell",

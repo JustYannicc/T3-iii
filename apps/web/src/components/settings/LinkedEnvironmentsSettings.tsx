@@ -26,7 +26,6 @@ import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/sta
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { PlusIcon } from "lucide-react";
 import { getMessages, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { textDirection } from "../../textDirection";
@@ -40,7 +39,6 @@ import {
   useLinkBackOffers,
   useLinkThroughRoutes,
 } from "~/state/peerLinks";
-import { useEnvironments } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import {
   useEnvironmentScope,
@@ -61,14 +59,12 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
-  DialogTrigger,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkAddressWarning, LinkMachineSelect, LinkPairingWait } from "./LinkMachineSelect";
-import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 
@@ -129,10 +125,10 @@ export function LinkedEnvironmentsSettings({
       refreshOnShow: true,
     },
   );
-  const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const search = searchableSetting("linked-environments");
-  // A batch needs at least two other machines this app has saved.
-  const otherMachines = useEnvironments().environments.length - 1;
+  // This client controls one host and never links it to more machines. Links made before stay
+  // listed so they can be forgotten.
+  if (!links.error && (!links.data || links.data.links.length === 0)) return null;
   return (
     <SettingsSection
       {...(isSearchTarget ? { id: search.id } : {})}
@@ -147,26 +143,11 @@ export function LinkedEnvironmentsSettings({
           </>
         )
       }
-      headerAction={
-        canLink ? (
-          <div className="flex items-center gap-2">
-            {otherMachines > 1 ? (
-              <LinkSeveralEnvironmentsAction environmentId={environmentId} />
-            ) : null}
-            <LinkEnvironmentAction environmentId={environmentId} />
-          </div>
-        ) : null
-      }
     >
       {links.error ? (
         <SettingsRow title={gt`Could not load linked environments`} description={links.error} />
       ) : !links.data ? (
         <SettingsRow title={gt`Loading linked environments…`} role="status" />
-      ) : links.data.links.length === 0 ? (
-        <SettingsRow
-          title={gt`No linked environments`}
-          description={gt`Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.`}
-        />
       ) : (
         links.data.links.map((link) => (
           <LinkedEnvironmentRow
@@ -235,28 +216,6 @@ function LinkedEnvironmentRow({
         ) : null}
       </div>
     </div>
-  );
-}
-
-function LinkEnvironmentAction({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const [open, setOpen] = useState(false);
-  return (
-    <LinkEnvironmentDialog
-      environmentId={environmentId}
-      open={open}
-      onOpenChange={setOpen}
-      trigger={
-        <DialogTrigger
-          render={
-            <Button size="xs" variant="default">
-              <PlusIcon className="size-3" />
-              {gt({ context: "verb, links an environment" })`Link`}
-            </Button>
-          }
-        />
-      }
-    />
   );
 }
 

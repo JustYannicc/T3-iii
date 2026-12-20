@@ -12,7 +12,12 @@ import { WS_METHODS } from "@t3tools/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { environmentShell, environmentSnapshotAtom, expectsPrimaryEnvironment } from "./shell";
+import {
+  catalogHasExpectedPrimary,
+  environmentShell,
+  environmentSnapshotAtom,
+  expectsPrimaryEnvironment,
+} from "./shell";
 import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -78,13 +83,7 @@ export const defaultProjectFallbackReadyAtom = Atom.family((projectKey: string |
     if (!remembered) return true;
     const catalog = get(environmentCatalog.catalogValueAtom);
     if (!catalog.isReady) return false;
-    if (
-      expectsPrimaryEnvironment() &&
-      !Array.from(catalog.entries.values()).some(
-        (entry) => entry.target._tag === "PrimaryConnectionTarget",
-      )
-    )
-      return false;
+    if (!catalogHasExpectedPrimary(catalog, expectsPrimaryEnvironment())) return false;
     const entry = catalog.entries.get(remembered.environmentId);
     if (!entry?.enabled || entry.unsupportedReason !== undefined) return true;
     if (get(environmentShell.statusAtom(remembered.environmentId)) === "live") return true;

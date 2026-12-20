@@ -1,3 +1,5 @@
+import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
+import * as Cause from "effect/Cause";
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { useState } from "react";
@@ -8,10 +10,7 @@ import { render, stubGlobal } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
 const mocks = vi.hoisted(() => ({
-  connectSshEnvironment: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(
-    async () => AsyncResult.success(undefined),
-  ),
-  connectPairing: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(async () =>
+  connectPairing: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, unknown>>>(async () =>
     AsyncResult.success(undefined),
   ),
   refresh: () => {},
@@ -23,7 +22,6 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 }));
 vi.mock(import("~/connection/onboarding"), async (original) => ({
   ...(await original()),
-  connectSshEnvironment: mocks.connectSshEnvironment as never,
   connectPairing: mocks.connectPairing as never,
 }));
 vi.mock(import("~/state/query"), async (original) => ({
@@ -67,27 +65,11 @@ function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | 
 }
 
 function setup() {
-  mocks.connectSshEnvironment.mockClear();
   mocks.connectPairing.mockClear();
   return stubGlobal("desktopBridge", {});
 }
 
-const remoteCard = () => page.getByRole("button", { name: /Remote link/ });
 const sshCard = () => page.getByRole("button", { name: /^SSH/ });
-
-async function openDialogOnSsh() {
-  await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-  await userEvent.click(sshCard());
-  await expect.element(sshCard()).toHaveAttribute("aria-pressed", "true");
-}
-
-async function expectDefaultModeAfterReopen() {
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-  await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "true");
-  await expect.element(sshCard()).toHaveAttribute("aria-pressed", "false");
-  await expect.element(page.getByPlaceholder("backend.example.com")).toBeInTheDocument();
-}
 
 describe("AddEnvironmentDialog", () => {
   it("pairs with a machine chosen elsewhere only if it answers as that machine", async () => {
@@ -106,36 +88,40 @@ describe("AddEnvironmentDialog", () => {
     expect(mocks.connectPairing.mock.calls[0]![0]).toMatchObject({ expectedEnvironmentId: vm });
   });
 
-  it("connects over SSH to a machine chosen elsewhere only if it answers as that machine", async () => {
-    using _bridge = setup();
-    const vm = EnvironmentId.make("vm");
-    await using _screen = await render(
-      <Owner prefill={{ environmentId: vm, label: "vm", host: "vm.example.ts.net" }} />,
-    );
-
-    await userEvent.click(sshCard());
-    await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
-    await userEvent.click(
-      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
-    );
-
-    await vi.waitFor(() => expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce());
-    expect(mocks.connectSshEnvironment.mock.calls[0]![0]).toMatchObject({
-      expectedEnvironmentId: vm,
-    });
-  });
-
-  it("reopens on Remote link after adding an SSH environment", async () => {
+  it("offers no SSH pairing, even in the desktop app", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);
 
-    await openDialogOnSsh();
-    await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
-    await userEvent.click(
-      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
-    );
-    expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce();
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    await expect.element(page.getByPlaceholder("backend.example.com")).toBeInTheDocument();
+    await expect.element(sshCard()).not.toBeInTheDocument();
+  });
 
-    await expectDefaultModeAfterReopen();
+  it("replaces the host this client controls only after the user confirms", async () => {
+    using _bridge = setup();
+    mocks.connectPairing.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new ConnectionBlockedError({
+            reason: "configuration",
+            failureCause: "host_binding_conflict",
+            detail: "This device controls Studio.",
+          }),
+        ),
+      ),
+    );
+    await using _screen = await render(<Owner />);
+
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    await userEvent.fill(page.getByPlaceholder("backend.example.com"), "other.example.test");
+    await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "PAIRCODE");
+    const dialog = page.getByRole("dialog");
+    await userEvent.click(dialog.getByRole("button", { name: "Add environment" }));
+    await expect.element(dialog.getByText("This device controls Studio.")).toBeInTheDocument();
+    expect(mocks.connectPairing.mock.calls[0]![0]).not.toHaveProperty("replaceHost");
+
+    await userEvent.click(dialog.getByRole("button", { name: "Replace host" }));
+    await vi.waitFor(() => expect(mocks.connectPairing).toHaveBeenCalledTimes(2));
+    expect(mocks.connectPairing.mock.calls[1]![0]).toMatchObject({ replaceHost: true });
   });
 });

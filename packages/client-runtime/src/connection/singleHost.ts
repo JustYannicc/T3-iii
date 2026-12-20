@@ -1,9 +1,10 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-import type { ConnectionPersistenceError } from "../platform/persistence.ts";
+import { ConnectionPersistenceError } from "../platform/persistence.ts";
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import { connectionRoutes, entryWithRoutes } from "./routes.ts";
 
@@ -13,6 +14,44 @@ export interface HostBindingStore {
   readonly save: (
     environmentId: Option.Option<EnvironmentId>,
   ) => Effect.Effect<void, ConnectionPersistenceError>;
+}
+
+/** Where every client keeps the bound host. Native launch code reads this key and shape too. */
+export const HOST_BINDING_KEY = "t3code.host-binding.v1";
+
+const StoredHostBinding = Schema.fromJsonString(Schema.Struct({ environmentId: EnvironmentId }));
+const decodeStoredHostBinding = Schema.decodeUnknownOption(StoredHostBinding);
+const encodeStoredHostBinding = Schema.encodeSync(StoredHostBinding);
+
+/** A binding store over a platform's string storage for `HOST_BINDING_KEY`. */
+export function makeHostBindingStore<E>(storage: {
+  readonly get: Effect.Effect<string | null, E>;
+  readonly set: (value: string) => Effect.Effect<void, E>;
+  readonly remove: Effect.Effect<void, E>;
+}): HostBindingStore {
+  const failure = (operation: "list-targets" | "register-connection") => (cause: E | string) =>
+    new ConnectionPersistenceError({
+      operation,
+      message: `Could not ${operation === "list-targets" ? "read" : "save"} the bound host: ${String(cause)}`,
+    });
+  return {
+    load: storage.get.pipe(
+      Effect.mapError(failure("list-targets")),
+      Effect.flatMap((raw) => {
+        if (raw === null) return Effect.succeedNone;
+        const decoded = decodeStoredHostBinding(raw);
+        // A record this build cannot read must not look like "nothing bound".
+        return Option.isNone(decoded)
+          ? Effect.fail(failure("list-targets")("unreadable record"))
+          : Effect.succeedSome(decoded.value.environmentId);
+      }),
+    ),
+    save: (environmentId) =>
+      (Option.isNone(environmentId)
+        ? storage.remove
+        : storage.set(encodeStoredHostBinding({ environmentId: environmentId.value }))
+      ).pipe(Effect.mapError(failure("register-connection"))),
+  };
 }
 
 export type HostPolicy =

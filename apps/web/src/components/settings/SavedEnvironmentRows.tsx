@@ -1004,6 +1004,7 @@ function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnable
   );
 }
 
+/** @public T3-iii shows no T3 Connect machines; kept so upstream syncs merge cleanly. */
 export function CloudRemoteEnvironmentRows({
   primaryEnvironmentId,
   savedEnvironments,

@@ -103,16 +103,15 @@ function catalogIsComplete(
   return catalogHasExpectedPrimary(catalog, requiresPrimaryEnvironment);
 }
 
-function catalogHasExpectedPrimary(
-  catalog: EnvironmentCatalogState,
+/**
+ * This client lists only the one host it controls, so any entry is the one worth waiting for.
+ * A same-origin page whose own host lost the binding to a paired host never lists the primary.
+ */
+export function catalogHasExpectedPrimary(
+  catalog: Pick<EnvironmentCatalogState, "entries">,
   requiresPrimaryEnvironment: boolean,
 ): boolean {
-  return (
-    !requiresPrimaryEnvironment ||
-    Array.from(catalog.entries.values()).some(
-      (entry) => entry.target._tag === "PrimaryConnectionTarget",
-    )
-  );
+  return !requiresPrimaryEnvironment || catalog.entries.size > 0;
 }
 
 export function createAllEnvironmentProjectSnapshotsReadyAtom(input: {

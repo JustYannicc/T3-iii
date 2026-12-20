@@ -33,26 +33,12 @@ export function trimNonEmpty(value: string | undefined): string | null {
   return value?.trim() || null;
 }
 
-function normalizeSecureUrl(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
+/**
+ * This fork connects each client directly to the one host it paired with, so it never signs in
+ * to T3 Connect, whatever the build environment or a desktop bundle supplies.
+ */
 function resolveConnectConfig() {
-  const clerkPublishableKey = trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY);
-  const clerkJwtTemplate = trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE);
-  const relayUrl = trimNonEmpty(import.meta.env.VITE_T3CODE_RELAY_URL);
-
-  // Keep each deployment's Clerk identity and relay together, even with a partial override.
-  if (!clerkPublishableKey && !clerkJwtTemplate && !relayUrl && typeof window !== "undefined") {
-    const bundled = window.desktopBridge?.connectConfig;
-    if (bundled) return bundled;
-  }
-  return { clerkPublishableKey, clerkJwtTemplate, relayUrl };
+  return { clerkPublishableKey: null, clerkJwtTemplate: null, relayUrl: null };
 }
 
 export function resolveCloudPublicConfig(): CloudPublicConfig {
@@ -61,15 +47,8 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
     clerkPublishableKey,
     clerkJwtTemplate,
     relayUrl: normalizeSecureRelayUrl(relayUrl ?? ""),
-    relayTracing: {
-      tracesUrl: normalizeSecureUrl(
-        (import.meta.env.VITE_RELAY_OTLP_TRACES_URL as string | undefined) ?? "",
-      ),
-      tracesDataset: trimNonEmpty(
-        import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET as string | undefined,
-      ),
-      tracesToken: trimNonEmpty(import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN as string | undefined),
-    },
+    // Traces never leave for the hosted relay either.
+    relayTracing: { tracesUrl: null, tracesDataset: null, tracesToken: null },
   };
 }
 

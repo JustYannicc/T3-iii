@@ -7147,9 +7147,9 @@
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
   "29996e99c60908c9": "Kontexten komprimerades före sändning",
-  "b4dc01021faf4127": "Länka den här miljön till T3 Connect för en publik URL.",
-  "c197c95f5ed66584": "Bara den här datorn kan anropa den här adressen. Länka T3 Connect för en publik URL.",
-  "656bc2938fa43ab7": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy. Länka T3 Connect för en publik URL.",
+  "aa89ed38bcd9d8e9": "Anslut till den här miljön för att se dess fullständiga adress.",
+  "7f0e9cdaa3da0311": "Bara den här datorn kan anropa den här adressen.",
+  "37c44c4a7d92c39f": "Fungerar överallt där miljöns adress går att nå, till exempel via Tailscale eller din egen proxy.",
   "50bf2c8a1914d74d": "Inte längre registrerat på den här servern",
   "ff740b9a85183f7a": "Körs som en del av andra arbetsflöden",
   "3a22d6e521b377c5": "Startas manuellt",
@@ -7381,6 +7381,12 @@
     ["host"],
     ", som redan är sparad. Lägg till den som en rutt från den miljöns inställningar i stället."
   ],
+  "3043dddc7ccdb2ea": [
+    "Den här enheten styr ",
+    ["host"],
+    ". Ersätt den värden för att ansluta till en annan."
+  ],
+  "8f64339e3a21c3a1": "Den här enheten ansluter bara till en värd som den har parkopplats med direkt. Parkoppla värden igen.",
   "dbd54874f8c4c135": "Ruttordningen måste ta med varje sparad rutt en gång.",
   "35ae3cbd471897be": ["Anslutningsprofilen ", ["connectionId"], " är ingen bearer-anslutning."],
   "da5aa1c1c5cb3638": ["Anslutningsprofilen ", ["connectionId"], " är ingen SSH-anslutning."],
