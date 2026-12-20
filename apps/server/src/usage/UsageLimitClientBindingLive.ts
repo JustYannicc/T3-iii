@@ -145,7 +145,7 @@ export const layer = Layer.effect(
         return refused("The bound provider instance is turned off.");
       }
       if (entry.driver !== "claudeAgent" && entry.driver !== "codex") {
-        return refused("Only Claude and Codex instances can be bound to an iii limits source.");
+        return refused("iii limits are read only for Claude and Codex instances.");
       }
       const environment = yield* readEnvironment(entry.environment ?? []);
       if (environment === undefined) {

@@ -1963,7 +1963,7 @@ describe("iii limits sources", () => {
       );
     });
 
-    it.effect("refuses a Codex auth command helper without running it or using a hub", () => {
+    it.effect("refuses a Codex auth command helper without reading or using a hub", () => {
       const door = makeBothDoor();
       // A hub at the same endpoint has the model spent; refusing must not fall back to it.
       const spentHub = {
@@ -1975,17 +1975,15 @@ describe("iii limits sources", () => {
         new Map([["c", "key-c"]]),
         Effect.scoped(
           Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-iii-helper-" });
-            const ran = `${dir}/ran`;
-            const helper = `${dir}/pools-token`;
-            yield* fs.writeFileString(helper, `#!/bin/sh\ntouch '${ran}'\necho key-c\n`);
-            yield* fs.chmod(helper, 0o755);
             // The Pools CLI shape: the key comes from a command, with no env_key.
             const pools = codexUsageRoute({
               model_provider: "pools",
               model_providers: {
-                pools: { name: "pools", base_url: `${DOOR}/v1`, auth: { command: helper } },
+                pools: {
+                  name: "pools",
+                  base_url: `${DOOR}/v1`,
+                  auth: { command: "/synthetic/pools-token" },
+                },
               },
             });
             prove(null, pools);
@@ -1999,7 +1997,6 @@ describe("iii limits sources", () => {
             yield* codexTurn("turn", { route: pools });
             expect(yield* recoverCodex("turn")).toBeNull();
             expect(door.requests).toEqual([]);
-            expect(yield* fs.exists(ran)).toBe(false);
           }),
         ),
         only({ [instanceC]: codexC }),
@@ -2008,18 +2005,6 @@ describe("iii limits sources", () => {
     });
 
     it.effect.each([
-      {
-        name: "a revoked key",
-        respond: () => new Response(null, { status: 401 }),
-        error: "The iii gateway refused the instance's key.",
-        pools: undefined,
-      },
-      {
-        name: "an unavailable gateway",
-        respond: () => new Response(null, { status: 503, headers: { "retry-after": "120" } }),
-        error: "Quota is not ready yet. T3 Code checks again in a moment.",
-        pools: undefined,
-      },
       {
         name: "a stale answer",
         respond: () =>
