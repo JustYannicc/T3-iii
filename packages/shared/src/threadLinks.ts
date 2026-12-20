@@ -380,7 +380,8 @@ export function formatThreadLink(ref: ThreadLink, label?: string): string {
  * A v2 link splits at its first slash, so an environment id holding one is escaped.
  */
 export function threadUri({ environmentId, threadId }: ScopedThreadRef): string {
-  const environment = environmentId.includes("/") || UNSAFE_HREF.test(environmentId);
+  // Readers decode an environment segment holding `%`, so a literal one is escaped too.
+  const environment = /[/%]/.test(environmentId) || UNSAFE_HREF.test(environmentId);
   return `${V2_PREFIX}${environment ? encodeURIComponent(environmentId) : environmentId}/${
     UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId
   }`;
