@@ -7,6 +7,10 @@
       "types": "./src/fakeSourceControlDriver.ts",
       "import": "./src/fakeSourceControlDriver.ts"
     },
+    "./fakeManagedForgeReads": {
+      "types": "./src/fakeManagedForgeReads.ts",
+      "import": "./src/fakeManagedForgeReads.ts"
+    },
     "./TestSourceControlHost": {
       "types": "./src/TestSourceControlHost.ts",
       "import": "./src/TestSourceControlHost.ts"
