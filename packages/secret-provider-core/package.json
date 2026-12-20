@@ -14,6 +14,14 @@
     "./server/SecretResolver": {
       "types": "./src/server/SecretResolver.ts",
       "import": "./src/server/SecretResolver.ts"
+    },
+    "./server/keeping": {
+      "types": "./src/server/keeping.ts",
+      "import": "./src/server/keeping.ts"
+    },
+    "./server/SecretKeeper": {
+      "types": "./src/server/SecretKeeper.ts",
+      "import": "./src/server/SecretKeeper.ts"
     }
   },
   "scripts": {
