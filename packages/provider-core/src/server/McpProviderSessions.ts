@@ -1,11 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import type {
-  McpStartupFailure,
-  ProviderApprovalPushHooks,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -14,12 +9,25 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import * as Option from "effect/Option";
-import type * as Stream from "effect/Stream";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { McpProviderSessionConfig } from "./mcpSession.ts";
 import { randomUuidV4 } from "./randomUuid.ts";
+import {
+  demoteStartupReports,
+  sessionStandsBehind,
+  startupScope,
+  summarizeStartup,
+  withStartupEntries,
+  type StartupEntry,
+  type StartupFailure,
+  type StartupKey,
+  type StartupState,
+  type StartupStatus,
+} from "./mcpStartupReports.ts";
 
 // Other providers may never consume these references.
 const MAX_KEPT_HTML_RENDERS = 64;
@@ -77,8 +85,6 @@ export const hashToolInput = (input: unknown): string => {
   return hashText(stableStringify(normalized));
 };
 
-type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
-
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
   {
@@ -88,7 +94,7 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       instanceId: ProviderInstanceId,
       name: string,
-      failure: Pick<McpStartupFailure, "canDisable" | "signIn"> | null,
+      failure: StartupStatus | null,
     ) => Effect.Effect<void>;
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
@@ -286,7 +292,9 @@ interface ThreadStoreState {
 }
 
 const make = Effect.gen(function* () {
-  const failures = yield* SubscriptionRef.make<ReadonlyArray<StartupFailure>>([]);
+  const startup = yield* SubscriptionRef.make<StartupState>({ entries: [], view: [] });
+  // Reading a thread's session and updating its reports happen as one step.
+  const startupLock = yield* Semaphore.make(1);
   const store = yield* Ref.make<ThreadStoreState>({
     sessions: new Map(),
     htmlRenders: new Map(),
@@ -313,49 +321,93 @@ const make = Effect.gen(function* () {
       return [taken, { ...current, approvalRequests }];
     });
   return McpProviderSessions.of({
-    startupFailures: SubscriptionRef.get(failures),
-    startupFailureChanges: SubscriptionRef.changes(failures),
+    startupFailures: SubscriptionRef.get(startup).pipe(Effect.map((state) => state.view)),
+    startupFailureChanges: SubscriptionRef.changes(startup).pipe(
+      Stream.map((state) => state.view),
+      Stream.changesWith((left, right) => left === right),
+    ),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
       function* (threadId, instanceId, name, status) {
-        if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
+        if (status === null && (yield* SubscriptionRef.get(startup)).entries.length === 0) return;
         const session = (yield* Ref.get(store)).sessions.get(threadId);
         if (session?.subagent) return;
-        const supplied = session?.tools?.servers.some((server) => server.name === name);
-        const definedBy = !supplied
-          ? "agent"
-          : session?.mcpProject?.servers.has(name)
-            ? "project"
-            : "settings";
-        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
-        yield* SubscriptionRef.updateSome(failures, (current) => {
-          const index = current.findIndex(
-            (entry) =>
-              entry.instanceId === instanceId &&
-              entry.name === name &&
-              entry.definedBy === definedBy &&
-              entry.projectId === projectId,
+        const { definedBy, projectId } = startupScope(session, name);
+        yield* SubscriptionRef.updateSome(startup, (current) => {
+          const sameServer = ({ failure }: StartupEntry) =>
+            failure.instanceId === instanceId && failure.name === name;
+          // Without a session the scope can't be read; a thread's earlier report still has it.
+          const earlier =
+            session === undefined
+              ? current.entries.findIndex(
+                  (entry) =>
+                    sameServer(entry) &&
+                    entry.reports.some((report) => report.threadId === threadId),
+                )
+              : -1;
+          const index =
+            earlier >= 0
+              ? earlier
+              : current.entries.findIndex(
+                  (entry) =>
+                    sameServer(entry) &&
+                    entry.failure.definedBy === definedBy &&
+                    entry.failure.projectId === projectId,
+                );
+          const key: StartupKey =
+            earlier >= 0
+              ? current.entries[earlier]!.failure
+              : { instanceId, name, definedBy, projectId };
+          const entry = index < 0 ? undefined : current.entries[index]!;
+          if (status === null) {
+            if (entry === undefined) return Option.none();
+            // A success settles this thread's report, and any no session stands behind any more.
+            const reports = entry.reports.filter(
+              (report) => report.live && report.threadId !== threadId,
+            );
+            if (reports.length === entry.reports.length) return Option.none();
+            return Option.some(
+              withStartupEntries(
+                current,
+                reports.length === 0
+                  ? current.entries.toSpliced(index, 1)
+                  : current.entries.with(index, {
+                      reports,
+                      failure: summarizeStartup(key, reports, entry.failure),
+                    }),
+              ),
+            );
+          }
+          const reports = [
+            ...(entry?.reports.filter((report) => report.threadId !== threadId) ?? []),
+            // A report its thread's current session didn't make, such as a late one after the
+            // session ended or the thread switched instance, is stale: shown, but never live.
+            { threadId, status, live: sessionStandsBehind(session, key) },
+          ];
+          const next = { reports, failure: summarizeStartup(key, reports, entry?.failure) };
+          return Option.some(
+            withStartupEntries(
+              current,
+              entry === undefined ? [...current.entries, next] : current.entries.with(index, next),
+            ),
           );
-          if (status === null)
-            return index < 0 ? Option.none() : Option.some(current.toSpliced(index, 1));
-          const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
-          if (index < 0) return Option.some([...current, failure]);
-          const previous = current[index]!;
-          return previous.canDisable === failure.canDisable &&
-            previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
-            ? Option.none()
-            : Option.some(current.with(index, failure));
         });
       },
+      (effect) => startupLock.withPermits(1)(effect),
     ),
     clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
-      return SubscriptionRef.updateSome(failures, (current) =>
-        current.some(matches)
-          ? Option.some(current.filter((entry) => !matches(entry)))
+      return SubscriptionRef.updateSome(startup, (current) =>
+        current.view.some(matches)
+          ? Option.some(
+              withStartupEntries(
+                current,
+                current.entries.filter(({ failure }) => !matches(failure)),
+              ),
+            )
           : Option.none(),
       );
     }),
     set: Effect.fn("McpProviderSessions.set")(function (config) {
-      return Ref.update(store, (current) => {
+      const update = Ref.update(store, (current) => {
         const replaced =
           current.sessions.get(config.threadId)?.providerSessionId !== config.providerSessionId;
         const sessions = new Map(current.sessions).set(config.threadId, config);
@@ -369,17 +421,36 @@ const make = Effect.gen(function* () {
           approvalRequests: withoutThread(current.approvalRequests, config.threadId),
         };
       });
+      return startupLock.withPermits(1)(
+        update.pipe(
+          Effect.andThen(
+            SubscriptionRef.updateSome(startup, (current) =>
+              demoteStartupReports(current, config.threadId, config),
+            ),
+          ),
+        ),
+      );
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
       return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)));
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
-      return Ref.update(store, (current) => ({
+      const update = Ref.update(store, (current) => ({
         sessions: withoutThread(current.sessions, threadId),
         htmlRenders: withoutThread(current.htmlRenders, threadId),
         toolResultState: clearThreadToolResults(current.toolResultState, threadId),
         approvalRequests: withoutThread(current.approvalRequests, threadId),
       }));
+      // Its failures stay shown until a success supersedes them, but no longer win sign-in.
+      return startupLock.withPermits(1)(
+        update.pipe(
+          Effect.andThen(
+            SubscriptionRef.updateSome(startup, (current) =>
+              demoteStartupReports(current, threadId, undefined),
+            ),
+          ),
+        ),
+      );
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
       function (threadId, input, reference) {

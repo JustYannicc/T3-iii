@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
@@ -35,6 +41,120 @@ it.effect("a healthy server cannot clear a different project’s same-named MCP 
       [["project", ProjectId.make("project-a")]],
     );
     yield* sessions.reportStartup(a, instance, name, null);
+    assert.deepEqual(yield* sessions.startupFailures, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("threads sharing a server keep their own startup reports and sign-in", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instance = ProviderInstanceId.make("codex");
+    const name = "logs";
+    const [a, b, c] = [ThreadId.make("a"), ThreadId.make("b"), ThreadId.make("c")];
+    const signIn = (threadId: ThreadId) => ({
+      threadId,
+      providerThreadId: ProviderThreadId.make(`provider-${threadId}`),
+    });
+    const open = (threadId: ThreadId) =>
+      sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: threadId,
+        providerInstanceId: instance,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            { name, transport: { type: "http", url: "https://logs.example/mcp", headers: [] } },
+          ],
+          disabledSkills: [],
+          fingerprint: threadId,
+        },
+      });
+    const shown = sessions.startupFailures.pipe(
+      Effect.map((failures) => failures.map((failure) => failure.signIn?.threadId ?? null)),
+    );
+    yield* Effect.forEach([a, b, c], open, { discard: true });
+
+    // B's failure without a sign-in leaves A's unresolved one in place.
+    yield* sessions.reportStartup(a, instance, name, { canDisable: true, signIn: signIn(a) });
+    yield* sessions.reportStartup(b, instance, name, { canDisable: true });
+    assert.deepEqual(yield* shown, [a]);
+    // B's success settles only B; A still needs its sign-in.
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(yield* shown, [a]);
+
+    // A's session ends: still shown, but a live thread's sign-in wins over it.
+    yield* sessions.clear(a);
+    assert.deepEqual(yield* shown, [a]);
+    yield* sessions.reportStartup(c, instance, name, { canDisable: true, signIn: signIn(c) });
+    assert.deepEqual(yield* shown, [c]);
+    // A stale report from the ended session doesn't take it back.
+    yield* sessions.reportStartup(a, instance, name, { canDisable: true, signIn: signIn(a) });
+    assert.deepEqual(yield* shown, [c]);
+
+    // C's success settles C and what ended sessions left behind.
+    yield* sessions.reportStartup(c, instance, name, null);
+    assert.deepEqual(yield* sessions.startupFailures, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("an ended session's failure stays shown until another thread's success", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instance = ProviderInstanceId.make("codex");
+    const [a, b] = [ThreadId.make("a"), ThreadId.make("b")];
+    for (const threadId of [a, b]) {
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: threadId,
+        providerInstanceId: instance,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+      });
+    }
+    yield* sessions.reportStartup(a, instance, "logs", { canDisable: true });
+    yield* sessions.clear(a);
+    assert.lengthOf(yield* sessions.startupFailures, 1);
+    yield* sessions.reportStartup(b, instance, "logs", null);
+    assert.deepEqual(yield* sessions.startupFailures, []);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("a thread's late report for its previous instance is stale", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const name = "logs";
+    const [a, b] = [ThreadId.make("a"), ThreadId.make("b")];
+    const open = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
+      sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: `${threadId}-${providerInstanceId}`,
+        providerInstanceId,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+      });
+    const signIn = { threadId: a, providerThreadId: ProviderThreadId.make("provider-a") };
+    yield* open(a, codex);
+    yield* open(b, codex);
+    yield* sessions.reportStartup(a, codex, name, { canDisable: true, signIn });
+    // A switches to another instance: its old report is still shown, and another thread's
+    // success on that instance settles it.
+    yield* open(a, claude);
+    assert.lengthOf(yield* sessions.startupFailures, 1);
+    yield* sessions.reportStartup(b, codex, name, null);
+    assert.deepEqual(yield* sessions.startupFailures, []);
+    // A late report from A's old instance is shown, but settled the same way.
+    yield* sessions.reportStartup(a, codex, name, { canDisable: true, signIn });
+    assert.lengthOf(yield* sessions.startupFailures, 1);
+    yield* sessions.reportStartup(b, codex, name, null);
     assert.deepEqual(yield* sessions.startupFailures, []);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
