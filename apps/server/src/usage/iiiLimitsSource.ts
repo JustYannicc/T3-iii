@@ -389,7 +389,7 @@ const setCapped = <V>(map: Map<string, V>, key: string, value: V, cap: number) =
 };
 
 /**
- * Recovery for instances bound to an iii source. A turn's binding is recorded when it starts and
+ * Recovery for instances that use iii recovery. A turn's binding is recorded when it starts and
  * must still hold, unchanged, when it fails; the answer used must have been read with that key.
  */
 export const makeIiiRecovery = Effect.fn("IiiRecovery.make")(function* (sources: {
