@@ -264,7 +264,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
 
-  it.effect("offers clients no links on a single host", () =>
+  it.effect("offers clients no links or hosted approval on a single host", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -281,7 +281,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         ),
       );
       expect(singleHost.peerLinks).toBeUndefined();
+      expect(singleHost.mcpHostedApproval).toBeUndefined();
       expect(stock.peerLinks).toBe(true);
+      expect(stock.mcpHostedApproval).toBe(true);
     }),
   );
 

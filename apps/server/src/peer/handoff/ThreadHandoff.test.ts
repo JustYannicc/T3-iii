@@ -1292,6 +1292,11 @@ it.live("a move a restart left mid-flight fails, with no peer call, once links a
 
       yield* a.handoff.start_();
       yield* until(a.orchestrator, threadId, ({ thread }) => thread.handoff?.state === "failed");
+      // It fails for links being off, before packing, not for a peer it could never reach.
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+        state: "failed",
+        lastError: "Example Corp's policy does not allow linked environments.",
+      });
       yield* a.handoff.cancel({ threadId, handoffId: "stranded-move" });
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
     }),

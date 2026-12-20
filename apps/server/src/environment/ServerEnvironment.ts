@@ -327,7 +327,8 @@ export const make = Effect.gen(function* () {
       runScopedThreadWait: true,
       mcpApprovalCodes: true,
       peerLinkPairingCodes: true,
-      mcpHostedApproval: true,
+      // Clients tell users to approve outside agents through T3 Connect only where this is set.
+      ...(singleHost ? {} : { mcpHostedApproval: true }),
       shellThreadFamilies: true,
       shellOlderSettled: true,
       htmlPreviewTheme: true,

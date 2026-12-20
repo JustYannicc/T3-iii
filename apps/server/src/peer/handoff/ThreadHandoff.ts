@@ -630,6 +630,18 @@ const make = Effect.gen(function* () {
     const stopRecovering = () => {
       if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
     };
+    // With links off no peer can take it, so it fails before packing anything, with that reason.
+    if (links.disabled !== undefined) {
+      yield* failMove(threadId, "departing", {
+        state: "failed",
+        handoffId: handoff.handoffId,
+        environmentId: handoff.environmentId,
+        label: handoff.label,
+        lastError: links.disabled,
+      });
+      stopRecovering();
+      return yield* new ThreadHandoffError({ reason: "refused", message: links.disabled });
+    }
     let uncertain = handoff.confirmingImport === true;
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
