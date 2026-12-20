@@ -1480,11 +1480,22 @@ export const make = Effect.gen(function* () {
         const entry = yield* userEntry(environmentId);
         const routes = connectionRoutes(entry);
         const byId = new Map(routes.map((route) => [connectionRouteId(route.target), route]));
-        // A single-host client lists only direct routes; the hidden ones keep their saved order.
+        // A single-host client lists only direct routes; the hidden ones keep their saved order
+        // after them. A listed route left out still fails, as it does for every client.
+        const shown = shownEntry(
+          entry,
+          yield* SubscriptionRef.get(hostBinding),
+          yield* Ref.get(platformEnvironmentIds),
+        );
+        const listedIds = new Set(
+          (shown === undefined ? [] : connectionRoutes(shown)).map((route) =>
+            connectionRouteId(route.target),
+          ),
+        );
         const orderedIds =
           hostBindingStore === undefined
             ? routeIds
-            : [...routeIds, ...[...byId.keys()].filter((id) => !routeIds.includes(id))];
+            : [...routeIds, ...[...byId.keys()].filter((id) => !listedIds.has(id))];
         const reordered = orderedIds.flatMap((id) => byId.get(id) ?? []);
         if (reordered.length !== routes.length || new Set(orderedIds).size !== routes.length) {
           return yield* new ConnectionBlockedError({
