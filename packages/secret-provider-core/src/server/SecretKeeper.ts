@@ -127,14 +127,23 @@ export const make = Effect.fn("SecretKeeper.make")(function* (options: {
     );
 
   // A lost reply is recovered from the request's state; a retried call would answer the same.
+  // A refusal of a request that is still open means it already holds another answer.
   const recover = (found: Keeper, requestKey: string) => (error: SecretKeepError) =>
-    error.reason !== "unavailable"
+    error.reason !== "unavailable" && error.reason !== "request_closed"
       ? Effect.fail(error)
       : found.keep
           .status(found.config, { requestKey })
           .pipe(
             Effect.flatMap((state) =>
-              state.state === "fulfilled" ? Effect.succeed(state.kept) : Effect.fail(error),
+              state.state === "closed"
+                ? Effect.fail(error)
+                : error.reason === "unavailable" && state.state === "fulfilled"
+                  ? Effect.succeed(state.kept)
+                  : Effect.fail(
+                      error.reason === "request_closed"
+                        ? new SecretKeepError({ reason: "request_fulfilled" })
+                        : error,
+                    ),
             ),
           );
 
@@ -194,7 +203,25 @@ export const make = Effect.fn("SecretKeeper.make")(function* (options: {
     const query = input.query.trim();
     if (query === "") return [];
     const found = yield* requireKeeper(input.keeper);
-    const names = yield* found.keep.find(found.config, { requestKey: input.requestKey, query });
+    const names = yield* found.keep
+      .find(found.config, { requestKey: input.requestKey, query })
+      .pipe(
+        Effect.catchIf(
+          (error) => error.reason === "request_closed",
+          (error) =>
+            found.keep
+              .status(found.config, { requestKey: input.requestKey })
+              .pipe(
+                Effect.flatMap((state) =>
+                  Effect.fail(
+                    state.state === "closed"
+                      ? error
+                      : new SecretKeepError({ reason: "request_fulfilled" }),
+                  ),
+                ),
+              ),
+        ),
+      );
     return names.slice(0, MAX_FIND_RESULTS);
   }, Effect.provideContext(context));
 

@@ -275,6 +275,8 @@ export function KeptSecretRequestForm(props: {
                 aria-describedby={describedBy}
                 onChange={(event) => {
                   const next = event.currentTarget.value;
+                  // A search still running for the old query must not report back.
+                  searchRun.current += 1;
                   setSearchState((current) => editKeptSecretQuery(current, next));
                   setError(null);
                 }}

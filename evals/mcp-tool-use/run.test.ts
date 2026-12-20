@@ -942,6 +942,13 @@ it.effect(
       });
       const content = String(answered.content);
       assert.include(content, '"kept"');
+      const mixed = yield* answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "m",
+        name: "mcp__t3-code__request_secret",
+        input: { label: "Example API key", reason: "For it.", keep, delivery: "file" },
+      });
+      assert.isTrue(mixed.is_error);
       assert.notInclude(content, "secret-ref:");
       assert.notInclude(content, "secrets/files/");
 

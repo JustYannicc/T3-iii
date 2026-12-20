@@ -124,9 +124,12 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   name_taken: "A key with that name already exists. Search for it instead.",
   name_shared: "That key is already used by something else, so it can't be lent here.",
   not_findable: "That key can't be used here.",
-  consumer_failed: "The service could not take this key. Check it and try again.",
+  consumer_failed:
+    "The service could not take this key, so this request ended. Check the key before the agent asks again.",
   consumer_pending: "The key is saved, but the service hasn't taken it yet. Try again in a moment.",
   not_a_keep_request: "This request does not keep keys.",
+  kept_other_answer:
+    "This request already has another key. Answer with the same key and name, or decline.",
   kept_unclaimed:
     "The key is kept, but the agent stopped waiting for it. It can use the key by name next time.",
   purpose_mismatch:

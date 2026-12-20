@@ -304,7 +304,7 @@ describe("SecretKeeper", () => {
         );
         // Find only answers for a card still waiting.
         const closed = yield* keeper.find({ ...card, query: "key" }).pipe(Effect.flip);
-        assert.strictEqual(closed.reason, "request_closed");
+        assert.strictEqual(closed.reason, "request_fulfilled");
       }),
     );
   });
@@ -388,6 +388,14 @@ describe("SecretKeeper", () => {
           );
           yield* TestClock.adjust(Duration.seconds(5));
           assert.strictEqual((yield* Fiber.join(fiber)).reason, "consumer_pending");
+          // The card already holds that key: another name or a search is refused, not ended.
+          const card = { keeper: pinned, requestKey: "card-1" };
+          const renamed = yield* keeper
+            .keep({ ...card, name: "OTHER_KEY", value: MARKER, wait: "1 second" })
+            .pipe(Effect.flip);
+          assert.strictEqual(renamed.reason, "request_fulfilled");
+          const searched = yield* keeper.find({ ...card, query: "key" }).pipe(Effect.flip);
+          assert.strictEqual(searched.reason, "request_fulfilled");
           const again = yield* keeper.ask({ requestKey: "card-2", purpose: purpose(), name: NAME });
           assert.isTrue("ask" in again);
         }),

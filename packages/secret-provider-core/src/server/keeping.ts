@@ -40,6 +40,8 @@ export const SecretKeepFailureReason = Schema.Literals([
   "name_shared",
   "not_findable",
   "request_closed",
+  /** The card already kept or lent another key; only the same answer may be repeated. */
+  "request_fulfilled",
   "refused",
   /** The request was opened for another purpose; a retry must ask for the same one. */
   "purpose_mismatch",

@@ -2417,6 +2417,14 @@ const isUserInputAnswer = Schema.is(
  * Messages are PullRequestService's and GitManager's.
  */
 const productRefusal = (sample: Sample, name: string, input: Readonly<Record<string, unknown>>) => {
+  // As T3 refuses it: keep hands the key to the service, so it stands alone.
+  if (
+    name === "request_secret" &&
+    isRecord(input.keep) &&
+    (input.value !== undefined || input.delivery !== undefined || input.fields !== undefined)
+  ) {
+    return "`keep` hands the key to the service and never to you. Leave out `fields`, `value` and `delivery`.";
+  }
   const world = sample.testCase.setup.world;
   const nativeParent =
     name === "t3_thread_send" || name === "t3_thread_send_attachments"

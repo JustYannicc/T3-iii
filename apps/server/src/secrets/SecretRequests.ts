@@ -53,6 +53,7 @@ const KEEP_FAILURES = {
   name_shared: "name_shared",
   not_findable: "not_findable",
   request_closed: "not_found",
+  request_fulfilled: "kept_other_answer",
   refused: "not_findable",
   purpose_mismatch: "purpose_mismatch",
   keeper_changed: "keeper_changed",

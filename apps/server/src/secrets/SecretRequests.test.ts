@@ -1046,6 +1046,17 @@ it.effect("a key its service has not taken leaves the card open, and a retry sav
         assert.equal(pending.reason, "consumer_pending");
         assert.notInclude(pending.message, KEPT_MARKER);
         assert.deepEqual(dispatched, []);
+        // Another name for a card that already holds a key is refused; the card stays open.
+        backend.knobs.onCall = () => Effect.void;
+        const renamed = yield* service
+          .answer({
+            threadId,
+            turnItemId,
+            answer: { type: "keep", name: "OTHER_KEY", secret: KEPT_MARKER },
+          })
+          .pipe(Effect.flip);
+        assert.equal(renamed.reason, "kept_other_answer");
+        assert.deepEqual(dispatched, []);
 
         backend.knobs.bindAfterPolls = 0;
         backend.knobs.onCall = () => Effect.void;

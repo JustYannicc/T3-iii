@@ -164,6 +164,8 @@ export function KeepSecretRequestFields(props: {
             className="font-mono"
             value={query}
             onChangeText={(next) => {
+              // A search still running for the old query must not report back.
+              searchRun.current += 1;
               setSearchState((current) => editKeptSecretQuery(current, next));
               setSearchError(null);
             }}
