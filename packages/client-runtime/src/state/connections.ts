@@ -199,13 +199,13 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.remove(environmentId)),
       ),
   });
-  const useHost = createRuntimeCommand(runtime, {
-    label: "environment-catalog:use-host",
+  const selectHost = createRuntimeCommand(runtime, {
+    label: "environment-catalog:select-host",
     scheduler: commandScheduler,
     concurrency: serial,
     execute: (environmentId: EnvironmentIdType) =>
       EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.flatMap((registry) => registry.useHost(environmentId)),
+        Effect.flatMap((registry) => registry.selectHost(environmentId)),
       ),
   });
   const removeRelayEnvironments = createRuntimeCommand(runtime, {
@@ -272,7 +272,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     catalogValueAtom,
     heldEntriesValueAtom,
     hostBindingValueAtom,
-    useHost,
+    selectHost,
     pullRequestRoutingPermissionsValueAtom,
     setPullRequestRoutingPermission,
     networkStatusAtom,

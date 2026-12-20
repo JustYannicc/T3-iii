@@ -166,7 +166,7 @@ describe("Spec: Single-host clients", () => {
         expect(Option.isNone(binding.current())).toBe(true);
       }),
       Story.do("explicitly use the held host", (state) =>
-        state.registry().useHost(studio.environmentId),
+        state.registry().selectHost(studio.environmentId),
       ),
       Story.Client.awaitConnected(studio),
       expectView({ visible: [studio], held: [], bound: studio }),
@@ -206,7 +206,7 @@ describe("Spec: Single-host clients", () => {
       ...[relay, pairedOver, learned, account].map((ref) =>
         expectBlocked(
           `${ref.environmentId} cannot be used without pairing it again`,
-          (state) => state.registry().useHost(ref.environmentId),
+          (state) => state.registry().selectHost(ref.environmentId),
           { _tag: "ConnectionBlockedError", reason: "configuration" },
         ),
       ),
@@ -216,7 +216,7 @@ describe("Spec: Single-host clients", () => {
         bound: null,
       }),
       Story.do("choose one saved direct host", (state) =>
-        state.registry().useHost(direct.environmentId),
+        state.registry().selectHost(direct.environmentId),
       ),
       Story.Client.awaitConnected(direct),
       expectUntouched([second, relay, pairedOver, learned, account]),
@@ -261,7 +261,7 @@ describe("Spec: Single-host clients", () => {
         );
       },
     })(
-      Story.do("use the saved host", (state) => state.registry().useHost(mixed.environmentId)),
+      Story.do("use the saved host", (state) => state.registry().selectHost(mixed.environmentId)),
       Story.Client.awaitConnected(mixed),
       Story.do("the learned address is never dialed", (state) => {
         const host = state.host(mixed);

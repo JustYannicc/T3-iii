@@ -116,7 +116,7 @@ export class EnvironmentRegistry extends Context.Service<
     >;
     /**
      * Under a single-host policy, saved hosts that stay in storage but never connect until the
-     * user picks one with `useHost` or pairs it again. Always empty otherwise.
+     * user picks one with `selectHost` or pairs it again. Always empty otherwise.
      */
     readonly heldEntries: SubscriptionRef.SubscriptionRef<
       ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
@@ -127,7 +127,7 @@ export class EnvironmentRegistry extends Context.Service<
      * The user's deliberate choice of a saved host under a single-host policy. Fails for a host
      * without a direct-pairing route. Does nothing otherwise.
      */
-    readonly useHost: (
+    readonly selectHost: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<
       void,
@@ -1236,7 +1236,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const useHost = Effect.fn("EnvironmentRegistry.useHost")(function* (
+  const selectHost = Effect.fn("EnvironmentRegistry.selectHost")(function* (
     environmentId: EnvironmentId,
   ) {
     if (hostBindingStore === undefined) return;
@@ -1712,7 +1712,7 @@ export const make = Effect.gen(function* () {
     entries: visibleEntries,
     heldEntries,
     hostBinding,
-    useHost,
+    selectHost,
     assertCanBind,
     networkStatus,
     start,
