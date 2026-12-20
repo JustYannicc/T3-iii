@@ -148,6 +148,10 @@
       "types": "./src/secretRequest.ts",
       "default": "./src/secretRequest.ts"
     },
+    "./kept-secret-search": {
+      "types": "./src/keptSecretSearch.ts",
+      "default": "./src/keptSecretSearch.ts"
+    },
     "./feedback-request": {
       "types": "./src/feedbackRequest.ts",
       "default": "./src/feedbackRequest.ts"

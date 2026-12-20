@@ -15,6 +15,15 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  editKeptSecretQuery,
+  failKeptSecretSearch,
+  finishKeptSecretSearch,
+  KEPT_SECRET_SEARCH_INITIAL,
+  keptSecretSearchPick,
+  pickKeptSecret,
+  startKeptSecretSearch,
+} from "@t3tools/client-runtime/kept-secret-search";
 import { AuthProvidersManageScope, type EnvironmentId, KeptSecretName } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -46,7 +55,6 @@ import {
 
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
 const isKeptSecretName = Schema.is(KeptSecretName);
-const MAX_FOUND = 20;
 const MAX_QUERY = 64;
 const limitQuery = (text: string) => text.slice(0, MAX_QUERY);
 
@@ -163,10 +171,12 @@ export function PendingKeepSecretRequest(props: {
   const answer = useSecretRequestAnswer(environmentId, item);
   const [mode, setMode] = useState<"new" | "saved">("new");
   const [name, setName] = useState(() => keptSecretNameDraft(keep.name ?? ""));
-  const [query, setQuery] = useState("");
-  const [found, setFound] = useState<ReadonlyArray<KeptSecretName> | null>(null);
-  const [picked, setPicked] = useState<KeptSecretName | null>(null);
-  const [searching, setSearching] = useState(false);
+  const [searchState, setSearchState] = useState(KEPT_SECRET_SEARCH_INITIAL);
+  const { query } = searchState;
+  const searching = searchState.status === "searching";
+  const picked = keptSecretSearchPick(searchState);
+  // Each search's token; a reply to an older one is dropped.
+  const searchRun = useRef(0);
   const busy = answer.submitting || searching;
   const disabled = busy || !canKeep;
 
@@ -187,7 +197,8 @@ export function PendingKeepSecretRequest(props: {
     answer.guarded(async () => {
       const text = query.trim();
       if (text.length === 0) return;
-      setSearching(true);
+      const run = ++searchRun.current;
+      setSearchState((current) => startKeptSecretSearch(current, run));
       answer.setError(null);
       const result = await runAtomCommand(
         appAtomRegistry,
@@ -195,11 +206,12 @@ export function PendingKeepSecretRequest(props: {
         { environmentId, input: { threadId: item.threadId, turnItemId: item.id, query: text } },
         answerOptions,
       );
-      setSearching(false);
       if (result._tag === "Success") {
-        setFound(result.value.names.slice(0, MAX_FOUND));
-        setPicked(null);
-      } else if (!isAtomCommandInterrupted(result)) {
+        setSearchState((current) => finishKeptSecretSearch(current, run, result.value.names));
+        return;
+      }
+      setSearchState((current) => failKeptSecretSearch(current, run));
+      if (run === searchRun.current && !isAtomCommandInterrupted(result)) {
         answer.setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
       }
     });
@@ -215,7 +227,7 @@ export function PendingKeepSecretRequest(props: {
   return (
     <Card>
       <RequestTitle title={item.label} detail={item.reason} singleLine />
-      <Text fontSize={12} color={theme.muted} numberOfLines={2}>
+      <Text fontSize={12} color={theme.muted}>
         {secretRequestKeepTarget(keep)}
       </Text>
       <SecretRequestLinkButton item={item} />
@@ -259,7 +271,7 @@ export function PendingKeepSecretRequest(props: {
                 editable={!disabled}
                 transform={limitQuery}
                 onChange={(text) => {
-                  setQuery(text);
+                  setSearchState((current) => editKeptSecretQuery(current, text));
                   answer.setError(null);
                 }}
               />
@@ -272,7 +284,7 @@ export function PendingKeepSecretRequest(props: {
               onPress={() => void search()}
             />
           </View>
-          {found === null ? null : found.length === 0 ? (
+          {searchState.status !== "found" ? null : searchState.found.length === 0 ? (
             <RequestNote>
               {m(msg("No saved keys match. Only keys you allowed to be found show here."))}
             </RequestNote>
@@ -285,11 +297,11 @@ export function PendingKeepSecretRequest(props: {
                 borderColor: theme.inputBorder,
               }}
             >
-              {found.map((candidate) => (
+              {searchState.found.map((candidate) => (
                 <Pressable
                   key={candidate}
                   disabled={disabled}
-                  onPress={() => setPicked(candidate)}
+                  onPress={() => setSearchState((current) => pickKeptSecret(current, candidate))}
                   layout={{
                     minHeight: 44,
                     flexDirection: "row",
@@ -303,7 +315,6 @@ export function PendingKeepSecretRequest(props: {
                     fontSize={14}
                     fontWeight={candidate === picked ? "medium" : undefined}
                     color={theme.foreground}
-                    numberOfLines={1}
                     layout={{ flex: 1 }}
                   >
                     {candidate}

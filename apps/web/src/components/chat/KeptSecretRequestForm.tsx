@@ -9,6 +9,15 @@ import {
   type SecretRequestReply,
 } from "@t3tools/client-runtime/secret-request";
 import {
+  editKeptSecretQuery,
+  failKeptSecretSearch,
+  finishKeptSecretSearch,
+  KEPT_SECRET_SEARCH_INITIAL,
+  keptSecretSearchPick,
+  pickKeptSecret,
+  startKeptSecretSearch,
+} from "@t3tools/client-runtime/kept-secret-search";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -37,7 +46,6 @@ import {
   useSecretRequestPasteTarget,
 } from "./SecretRequestParts";
 
-const MAX_FOUND = 20;
 const MAX_QUERY_LENGTH = 64;
 
 type Mode = "new" | "saved";
@@ -74,15 +82,15 @@ export function KeptSecretRequestForm(props: {
   const [mode, setMode] = useState<Mode>("new");
   const [name, setName] = useState(props.keep.name ?? "");
   const [value, setValue] = useState("");
-  const [query, setQuery] = useState("");
-  const [found, setFound] = useState<ReadonlyArray<string> | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [searchState, setSearchState] = useState(KEPT_SECRET_SEARCH_INITIAL);
+  const { query } = searchState;
+  const searching = searchState.status === "searching";
+  const picked = keptSecretSearchPick(searchState);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
   const inFlight = useRef(false);
-  // A newer search replaces the results of one still running.
+  // Each search's token; a reply to an older one is dropped.
   const searchRun = useRef(0);
   const formRef = useRef<HTMLFormElement>(null);
   const input = secretRequestInputs(item, messages)[0];
@@ -148,21 +156,18 @@ export function KeptSecretRequestForm(props: {
     const text = query.trim();
     if (text === "" || !canKeep) return;
     const run = ++searchRun.current;
-    setSearching(true);
+    setSearchState((current) => startKeptSecretSearch(current, run));
     setError(null);
     const result = await findKept({
       environmentId: props.environmentId,
       input: { threadId: item.threadId, turnItemId: item.id, query: text },
     });
-    if (run !== searchRun.current) return;
-    setSearching(false);
     if (result._tag === "Success") {
-      const names = result.value.names.slice(0, MAX_FOUND);
-      setFound(names);
-      setPicked((current) => (current !== null && names.includes(current) ? current : null));
+      setSearchState((current) => finishKeptSecretSearch(current, run, result.value.names));
       return;
     }
-    showFailure(result);
+    setSearchState((current) => failKeptSecretSearch(current, run));
+    if (run === searchRun.current) showFailure(result);
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -180,7 +185,7 @@ export function KeptSecretRequestForm(props: {
       <SecretRequestBody>
         <SecretRequestReason item={item} />
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <p className="min-w-0 truncate px-1 text-xs text-muted-foreground">
+          <p className="min-w-0 px-1 font-mono text-xs wrap-anywhere text-muted-foreground">
             <T>
               For <Var>{secretRequestKeepTarget(props.keep)}</Var>
             </T>
@@ -268,7 +273,11 @@ export function KeptSecretRequestForm(props: {
                 value={query}
                 disabled={locked}
                 aria-describedby={describedBy}
-                onChange={(event) => setQuery(event.currentTarget.value)}
+                onChange={(event) => {
+                  const next = event.currentTarget.value;
+                  setSearchState((current) => editKeptSecretQuery(current, next));
+                  setError(null);
+                }}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
                   // Enter searches here; the card's answer stays on its button.
@@ -289,7 +298,7 @@ export function KeptSecretRequestForm(props: {
                 </Button>
               </InputGroupAddon>
             </InputGroup>
-            {found === null ? null : found.length === 0 ? (
+            {searchState.status !== "found" ? null : searchState.found.length === 0 ? (
               <p role="status" className="px-1 text-xs text-muted-foreground">
                 <T>No saved keys match. Only keys you allowed to be found show here.</T>
               </p>
@@ -300,17 +309,19 @@ export function KeptSecretRequestForm(props: {
                   disabled={locked}
                   value={picked}
                   onValueChange={(next) => {
-                    setPicked(typeof next === "string" ? next : null);
+                    if (typeof next === "string") {
+                      setSearchState((current) => pickKeptSecret(current, next));
+                    }
                     setError(null);
                   }}
                 >
-                  {found.map((foundName) => (
+                  {searchState.found.map((foundName) => (
                     <label
                       key={foundName}
-                      className="flex min-w-0 cursor-pointer items-center gap-2.5 font-mono text-sm"
+                      className="flex min-w-0 cursor-pointer items-start gap-2.5 font-mono text-sm"
                     >
                       <Radio value={foundName} />
-                      <span className="min-w-0 truncate">{foundName}</span>
+                      <span className="min-w-0 wrap-anywhere">{foundName}</span>
                     </label>
                   ))}
                 </RadioGroup>

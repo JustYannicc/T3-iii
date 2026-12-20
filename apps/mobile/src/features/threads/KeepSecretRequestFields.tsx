@@ -7,6 +7,15 @@ import {
   type SecretRequestReply,
 } from "@t3tools/client-runtime/secret-request";
 import {
+  editKeptSecretQuery,
+  failKeptSecretSearch,
+  finishKeptSecretSearch,
+  KEPT_SECRET_SEARCH_INITIAL,
+  keptSecretSearchPick,
+  pickKeptSecret,
+  startKeptSecretSearch,
+} from "@t3tools/client-runtime/kept-secret-search";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -24,7 +33,6 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-const MAX_FOUND = 20;
 // Kept names and searches for them are both capped at this length.
 const MAX_NAME_LENGTH = 64;
 
@@ -57,11 +65,13 @@ export function KeepSecretRequestFields(props: {
   const [mode, setMode] = useState<"new" | "saved">("new");
   const [name, setName] = useState(() => keptSecretNameDraft(item.keep?.name ?? ""));
   const [value, setValue] = useState("");
-  const [query, setQuery] = useState("");
-  const [found, setFound] = useState<ReadonlyArray<string> | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
-  const [searching, setSearching] = useState(false);
+  const [searchState, setSearchState] = useState(KEPT_SECRET_SEARCH_INITIAL);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const { query } = searchState;
+  const searching = searchState.status === "searching";
+  const picked = keptSecretSearchPick(searchState);
+  // Each search's token; a reply to an older one is dropped.
+  const searchRun = useRef(0);
   const nameRef = useRef<TextInputInstance>(null);
 
   const nameValid = secretRequestAnswerInput(item, { type: "pick", name }) !== null;
@@ -75,17 +85,20 @@ export function KeepSecretRequestFields(props: {
   const search = async () => {
     const trimmed = query.trim();
     if (trimmed.length === 0 || searching || disabled) return;
-    setSearching(true);
+    const run = ++searchRun.current;
+    setSearchState((current) => startKeptSecretSearch(current, run));
     setSearchError(null);
     props.clearError();
     const result = await find({
       environmentId: props.environmentId,
       input: { threadId: item.threadId, turnItemId: item.id, query: trimmed },
-    }).finally(() => setSearching(false));
+    });
     if (result._tag === "Success") {
-      setFound(result.value.names.slice(0, MAX_FOUND));
-      setPicked(null);
-    } else if (!isAtomCommandInterrupted(result)) {
+      setSearchState((current) => finishKeptSecretSearch(current, run, result.value.names));
+      return;
+    }
+    setSearchState((current) => failKeptSecretSearch(current, run));
+    if (run === searchRun.current && !isAtomCommandInterrupted(result)) {
       setSearchError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
   };
@@ -150,7 +163,10 @@ export function KeepSecretRequestFields(props: {
             placeholder={gt`Search saved keys`}
             className="font-mono"
             value={query}
-            onChangeText={setQuery}
+            onChangeText={(next) => {
+              setSearchState((current) => editKeptSecretQuery(current, next));
+              setSearchError(null);
+            }}
             editable={!disabled}
             autoCapitalize="characters"
             maxLength={MAX_NAME_LENGTH}
@@ -166,20 +182,20 @@ export function KeepSecretRequestFields(props: {
             >
               {searchError}
             </Text>
-          ) : found === null ? null : found.length === 0 ? (
+          ) : searchState.status !== "found" ? null : searchState.found.length === 0 ? (
             <Text className="font-sans text-sm leading-5 text-foreground-muted">
               {gt`No saved keys match. Only keys you allowed to be found show here.`}
             </Text>
           ) : (
             <View className="overflow-hidden rounded-2xl border border-border">
-              {found.map((candidate, index) => (
+              {searchState.found.map((candidate, index) => (
                 <ListChoiceRow
                   key={candidate}
                   label={candidate}
                   selected={candidate === picked}
                   separated={index > 0}
                   disabled={disabled}
-                  onPress={() => setPicked(candidate)}
+                  onPress={() => setSearchState((current) => pickKeptSecret(current, candidate))}
                 />
               ))}
             </View>
