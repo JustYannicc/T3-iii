@@ -30,6 +30,14 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   a manual step. It never adds a T3 Connect route to an environment saved over another route. The
   catalog records each removal so a removed environment is not saved again; registering it by hand
   or the sign-out cleanup forgets the record.
+- **This fork's clients control one host.** Under the
+  [single-host policy](../../packages/client-runtime/src/connection/singleHost.ts) the registry
+  lists and connects only the bound host, over routes the device paired directly. Every other
+  saved host stays in storage but gets no supervisor and no credential use. The policy never picks
+  a host from saved ones: pairing binds when nothing is bound, a different host needs an explicit
+  replacement, and only a same-origin page's own host binds itself. Relay adoption and learned
+  routes are off. Code that waits for "the primary" must accept any listed host, because a page
+  whose own host lost the binding never lists it.
 
 ## HTTP authorization vs. socket lifetime
 

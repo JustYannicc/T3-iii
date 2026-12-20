@@ -7913,9 +7913,9 @@
   "01072a167f10eb08": "Kompaktowanie…",
   "cd7b04b6cf312a8e": "Automatycznie skompaktowano przed wygaśnięciem cache",
   "29996e99c60908c9": "Skompaktowano kontekst przed wysłaniem",
-  "b4dc01021faf4127": "Połącz to środowisko z T3 Connect, aby uzyskać publiczny URL.",
-  "c197c95f5ed66584": "Tylko ten komputer może wywołać ten adres. Połącz T3 Connect, aby uzyskać publiczny URL.",
-  "656bc2938fa43ab7": "Działa wszędzie tam, gdzie adres tego środowiska jest osiągalny, na przykład przez Tailscale lub własny proxy. Połącz T3 Connect, aby uzyskać publiczny URL.",
+  "aa89ed38bcd9d8e9": "Połącz się z tym środowiskiem, aby zobaczyć jego pełny adres.",
+  "7f0e9cdaa3da0311": "Tylko ten komputer może wywołać ten adres.",
+  "37c44c4a7d92c39f": "Działa wszędzie tam, gdzie adres tego środowiska jest osiągalny, na przykład przez Tailscale lub własne proxy.",
   "50bf2c8a1914d74d": "Nie jest już zarejestrowany na tym serwerze",
   "ff740b9a85183f7a": "Uruchamia się jako część innych workflowów",
   "3a22d6e521b377c5": "Uruchomione ręcznie",
@@ -8147,6 +8147,13 @@
     ["host"],
     ", który jest już zapisany. Dodaj go jako trasę w ustawieniach tego środowiska."
   ],
+  "3043dddc7ccdb2ea": [
+    "To urządzenie steruje hostem ",
+    ["host"],
+    ". Zastąp ten host, aby połączyć się z innym."
+  ],
+  "024650cc2c35b872": "To host, który udostępnia tę stronę. Zamiast tego wybierz go w sekcji Inne zapisane hosty.",
+  "8f64339e3a21c3a1": "To urządzenie łączy się tylko z hostem sparowanym z nim bezpośrednio. Sparuj host ponownie.",
   "dbd54874f8c4c135": "Kolejność tras musi wymieniać każdą zapisaną trasę raz.",
   "35ae3cbd471897be": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem bearer."],
   "da5aa1c1c5cb3638": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem SSH."],

@@ -7215,9 +7215,9 @@
   "01072a167f10eb08": "Compactage…",
   "cd7b04b6cf312a8e": "Compacté automatiquement avant l’expiration du cache",
   "29996e99c60908c9": "Contexte compacté avant l’envoi",
-  "b4dc01021faf4127": "Associez cet environnement à T3 Connect pour obtenir une URL publique.",
-  "c197c95f5ed66584": "Seul cet ordinateur peut appeler cette adresse. Associez T3 Connect pour obtenir une URL publique.",
-  "656bc2938fa43ab7": "Fonctionne partout où l’adresse de cet environnement est joignable, par exemple via Tailscale ou votre propre proxy. Associez T3 Connect pour obtenir une URL publique.",
+  "aa89ed38bcd9d8e9": "Connectez-vous à cet environnement pour voir son adresse complète.",
+  "7f0e9cdaa3da0311": "Seul cet ordinateur peut appeler cette adresse.",
+  "37c44c4a7d92c39f": "Fonctionne partout où l’adresse de cet environnement est joignable, par exemple via Tailscale ou votre propre proxy.",
   "50bf2c8a1914d74d": "N’est plus enregistré sur ce serveur",
   "ff740b9a85183f7a": "S’exécute dans le cadre d’autres workflows",
   "3a22d6e521b377c5": "Démarré à la main",
@@ -7449,6 +7449,13 @@
     ["host"],
     ", déjà enregistré. Ajoutez-la plutôt comme route depuis les paramètres de cet environnement."
   ],
+  "3043dddc7ccdb2ea": [
+    "Cet appareil contrôle ",
+    ["host"],
+    ". Remplacez cet hôte pour vous connecter à un autre."
+  ],
+  "024650cc2c35b872": "C’est l’hôte qui sert cette page. Choisissez-le plutôt dans Autres hôtes enregistrés.",
+  "8f64339e3a21c3a1": "Cet appareil se connecte uniquement à un hôte appairé directement avec lui. Appairez de nouveau l’hôte.",
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
   "35ae3cbd471897be": [
     "Le profil de connexion ",

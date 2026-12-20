@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { ChevronsLeftRightEllipsisIcon, PlusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -9,6 +9,7 @@ import {
   type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
 import {
+  ConnectionBlockedError,
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
@@ -17,6 +18,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { cn } from "../../lib/utils";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
@@ -68,7 +70,7 @@ import {
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const SSH_PROTOCOL_NAME = "SSH";
+const isConnectionBlockedError = Schema.is(ConnectionBlockedError);
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
 // known_hosts can list one host on several ports. Its own bracketed form keeps an IPv6
 // host's port separate from the address; no portless known_hosts entry has that form.
@@ -131,6 +133,8 @@ export function AddEnvironmentDialog({
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
+  // This client controls one host; pairing a different one waits for the user to confirm.
+  const [replacementHost, setReplacementHost] = useState<string | null>(null);
   const savedBackendSessionRef = useRef(0);
   const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
@@ -206,7 +210,8 @@ export function AddEnvironmentDialog({
     setIsAddingSavedBackend(false);
   };
 
-  const handleAddSavedBackend = async () => {
+  const handleAddSavedBackend = async (replaceHost = false) => {
+    setReplacementHost(null);
     if (savedBackendMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
@@ -260,10 +265,13 @@ export function AddEnvironmentDialog({
     const result = await connectPairing({
       ...remotePairingInput,
       ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
+      ...(replaceHost ? { replaceHost: true } : {}),
     });
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
+      const error = isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result);
+      if (isConnectionBlockedError(error) && error.failureCause === "host_binding_conflict") {
+        setReplacementHost(thrownErrorMessage(error, m) ?? error.message);
+      } else if (error !== null) {
         const message =
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
@@ -504,6 +512,22 @@ export function AddEnvironmentDialog({
   };
   const renderRemoteModeBody = () => (
     <div className="space-y-4">
+      {replacementHost !== null ? (
+        <Alert variant="warning">
+          <AlertDescription>
+            <p>{replacementHost}</p>
+            <Button
+              className="mt-2 w-fit"
+              size="xs"
+              variant="destructive-outline"
+              disabled={isAddingSavedBackend}
+              onClick={() => void handleAddSavedBackend(true)}
+            >
+              <T>Replace host</T>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {relayRouteOffer !== null ? (
         <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
           <p className="text-xs text-muted-foreground">
@@ -712,14 +736,6 @@ export function AddEnvironmentDialog({
                 description: gt`Enter a backend host and pairing code.`,
                 icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
               })}
-              {desktopBridge
-                ? renderConnectionModeCard({
-                    mode: "ssh",
-                    title: SSH_PROTOCOL_NAME,
-                    description: gt`Use local SSH config, agent, and tunnels for the backend.`,
-                    icon: <TerminalIcon aria-hidden className="size-4" />,
-                  })
-                : null}
             </div>
             <AnimatedHeight>
               {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}

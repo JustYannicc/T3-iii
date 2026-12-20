@@ -62,6 +62,7 @@ import {
   type DesktopBootstrapsRead,
 } from "./desktopLocal";
 import * as ConnectionStorage from "./storage";
+import * as HostBinding from "./hostBinding";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { translatableDetail } from "@t3tools/client-runtime/errors";
@@ -915,7 +916,8 @@ type ConnectionPlatformLayerSource =
   | typeof layerWakeups
   | typeof layerCapabilities
   | typeof layerPlatformConnectionSource
-  | typeof layerEnvironmentOwnedDataCleanup;
+  | typeof layerEnvironmentOwnedDataCleanup
+  | typeof HostBinding.layer;
 
 export const layer: Layer.Layer<
   Layer.Success<ConnectionPlatformLayerSource>,
@@ -928,4 +930,5 @@ export const layer: Layer.Layer<
   layerCapabilities,
   layerPlatformConnectionSource,
   layerEnvironmentOwnedDataCleanup,
+  HostBinding.layer,
 );

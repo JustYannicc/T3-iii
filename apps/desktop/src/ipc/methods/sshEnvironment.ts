@@ -110,6 +110,7 @@ const withLoopbackSshApi =
       ),
     );
 
+/** @public */
 export const discoverSshHosts = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL,
   payload: Schema.Void,
@@ -120,6 +121,7 @@ export const discoverSshHosts = DesktopIpc.makeIpcMethod({
   }),
 });
 
+/** @public */
 export const resolveSshHost = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.RESOLVE_SSH_HOST_CHANNEL,
   payload: Schema.String,
@@ -130,6 +132,7 @@ export const resolveSshHost = DesktopIpc.makeIpcMethod({
   }),
 });
 
+/** @public */
 export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.ENSURE_SSH_ENVIRONMENT_CHANNEL,
   payload: DesktopSshEnvironmentEnsureInputSchema,

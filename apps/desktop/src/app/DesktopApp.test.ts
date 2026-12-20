@@ -371,6 +371,7 @@ it.effect(
       yield* fs.writeFileString(updatedAppImage, "", { mode: 0o755 });
       const windowStarted = yield* Deferred.make<void>();
       const activationStarted = yield* Deferred.make<void>();
+      const events: Array<string> = [];
 
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: false,
@@ -382,7 +383,7 @@ it.effect(
           appImagePath: Option.some(updatedAppImage),
         },
         fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
-        record: () => Effect.void,
+        record: (event) => Effect.sync(() => events.push(event)),
         windowStarted,
         registerLinuxUrlHandler: Effect.void,
       });
@@ -400,5 +401,7 @@ it.effect(
         yield* Deferred.isDone(activationStarted),
         "startup left the t3 <dir> control socket closed",
       );
+      assert.notInclude(events, "backend", "startup launched a local backend");
+      assert.notInclude(events, "token", "startup minted a local backend token");
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

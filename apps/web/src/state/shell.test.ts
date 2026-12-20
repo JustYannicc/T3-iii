@@ -82,15 +82,15 @@ function makeHarness(requiresPrimaryEnvironment = true) {
 }
 
 describe("project snapshot readiness", () => {
-  it("waits for primary discovery even if a persisted remote is already live", () => {
+  it("waits for the bound host on a same-origin page, even when it is a paired one", () => {
     const { catalog, shells, ready, registry } = makeHarness();
-    registry.set(catalog, catalogState([REMOTE]));
-    registry.set(shells(REMOTE), shellState("live"));
+    registry.set(catalog, catalogState([]));
     expect(registry.get(ready)).toBe(false);
 
-    registry.set(catalog, catalogState([LOCAL, REMOTE]));
+    // The page's own host lost the binding: the paired host is the only one listed.
+    registry.set(catalog, catalogState([REMOTE]));
     expect(registry.get(ready)).toBe(false);
-    registry.set(shells(LOCAL), shellState("live"));
+    registry.set(shells(REMOTE), shellState("live"));
     expect(registry.get(ready)).toBe(true);
     registry.dispose();
   });
@@ -161,9 +161,10 @@ describe("all environment shells bootstrapped", () => {
     }
   }
 
-  it("waits for the catalog, primary discovery and each environment's first connection state", () => {
+  it("waits for the catalog, its host and each environment's first connection state", () => {
     expect(bootstrapped({ isReady: false, entries: new Map() })).toBe(false);
-    expect(bootstrapped(catalogState([REMOTE]), {}, [REMOTE])).toBe(false);
+    expect(bootstrapped(catalogState([]))).toBe(false);
+    expect(bootstrapped(catalogState([REMOTE]), {}, [REMOTE])).toBe(true);
     expect(bootstrapped(catalogState([LOCAL, REMOTE]), {}, [LOCAL])).toBe(false);
     expect(
       bootstrapped(catalogState([LOCAL, REMOTE]), { [REMOTE]: connectionState("connecting") }, [

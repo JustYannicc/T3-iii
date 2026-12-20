@@ -13,6 +13,7 @@ import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
+import { ConnectionHostPolicy } from "./singleHost.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
@@ -216,9 +217,11 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
-      yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
+      // A single-host client never takes hosts or routes from a T3 Connect account.
+      const followsRelay = (yield* ConnectionHostPolicy)._tag === "MultiHost";
+      if (followsRelay) yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
-      yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
+      if (followsRelay) yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
       // Platform environments are applied first, or this machine's own environment, which the
       // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend
       // that has not answered yet. The wait is bounded so a dead one does not block the rest.
@@ -233,11 +236,13 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
         Effect.ensuring(markPlatformApplied),
         Effect.forkScoped,
       );
-      yield* Deferred.await(platformApplied).pipe(
-        Effect.timeoutOption("10 seconds"),
-        Effect.andThen(adoptDiscoveredEnvironments()),
-        Effect.forkScoped,
-      );
+      if (followsRelay) {
+        yield* Deferred.await(platformApplied).pipe(
+          Effect.timeoutOption("10 seconds"),
+          Effect.andThen(adoptDiscoveredEnvironments()),
+          Effect.forkScoped,
+        );
+      }
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
   const layerServerConfigSubscription = Layer.succeed(RpcSession.ServerConfigSubscription, options);

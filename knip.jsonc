@@ -111,7 +111,17 @@
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
       // fixtures run under node.
-      "entry": ["src/epubPreviewMain.tsx!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      "entry": [
+        "src/epubPreviewMain.tsx!",
+        "scripts/warm-dep-cache.ts",
+        "test/fixtures/**/*.mjs",
+        // T3-iii clients control one host, so these upstream surfaces have no caller here.
+        // They stay in place so upstream syncs merge cleanly.
+        "src/components/settings/EnvironmentsMap.tsx",
+        "src/components/settings/LinkSeveralEnvironments.tsx",
+        "src/components/settings/LocalEnvironmentSetting.tsx",
+        "src/components/InstallT3Commands.tsx",
+      ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.

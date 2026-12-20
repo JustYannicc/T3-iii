@@ -7188,9 +7188,9 @@
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automáticamente antes de que caducara la caché",
   "29996e99c60908c9": "Contexto compactado antes de enviar",
-  "b4dc01021faf4127": "Vincula este entorno a T3 Connect para tener una URL pública.",
-  "c197c95f5ed66584": "Solo este equipo puede llamar a esta dirección. Vincula T3 Connect para tener una URL pública.",
-  "656bc2938fa43ab7": "Funciona donde se pueda acceder a la dirección de este entorno, por ejemplo a través de Tailscale o de tu propio proxy. Vincula T3 Connect para tener una URL pública.",
+  "aa89ed38bcd9d8e9": "Conéctate a este entorno para ver su dirección completa.",
+  "7f0e9cdaa3da0311": "Solo este equipo puede llamar a esta dirección.",
+  "37c44c4a7d92c39f": "Funciona dondequiera que se pueda acceder a la dirección de este entorno, por ejemplo a través de Tailscale o tu propio proxy.",
   "50bf2c8a1914d74d": "Ya no está registrado en este servidor",
   "ff740b9a85183f7a": "Se ejecuta como parte de otros flujos de trabajo",
   "3a22d6e521b377c5": "Se inicia a mano",
@@ -7418,6 +7418,13 @@
     ["host"],
     ", que ya está guardado. Añádela como ruta desde los ajustes de ese entorno."
   ],
+  "3043dddc7ccdb2ea": [
+    "Este dispositivo controla ",
+    ["host"],
+    ". Reemplaza ese host para conectarte a otro."
+  ],
+  "024650cc2c35b872": "Este es el host que sirve esta página. Elígelo en Otros hosts guardados.",
+  "8f64339e3a21c3a1": "Este dispositivo solo se conecta a un host emparejado directamente con él. Vuelve a emparejar el host.",
   "dbd54874f8c4c135": "El orden de rutas debe incluir cada ruta guardada una vez.",
   "35ae3cbd471897be": ["El perfil de conexión ", ["connectionId"], " no es una conexión bearer."],
   "da5aa1c1c5cb3638": ["El perfil de conexión ", ["connectionId"], " no es una conexión SSH."],

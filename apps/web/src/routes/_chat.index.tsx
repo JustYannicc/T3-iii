@@ -2,8 +2,10 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { connectionStatusText } from "@t3tools/client-runtime/connection";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
@@ -23,10 +25,13 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import {
+  type EnvironmentPresentation,
   useConnectedEnvironmentIds,
   useEnvironments,
   usePrimaryEnvironment,
 } from "../state/environments";
+import { environmentCatalog } from "../connection/catalog";
+import { useAtomCommand } from "../state/use-atom-command";
 import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
 
 const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
@@ -34,13 +39,57 @@ const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
+  const held = useAtomValue(environmentCatalog.heldEntriesValueAtom);
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
   }
+  // The page's own host answered but is held: the bound host is gone or the binding cannot be
+  // read. Nothing connects until the user pairs or picks a host. Before that host answers, the
+  // page is still starting, not unpaired.
+  if (
+    isReady &&
+    environments.length === 0 &&
+    [...held.values()].some((entry) => entry.target._tag === "PrimaryConnectionTarget")
+  ) {
+    return <HostedEmptyState />;
+  }
 
   return <IndexDraftLanding />;
+}
+
+/** The one host this client controls is unreachable and nothing cached can stand in for it. */
+function HostDisconnectedState({ environment }: { readonly environment: EnvironmentPresentation }) {
+  const messages = useMessages();
+  const retryNow = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
+  const host = environment.label;
+  return (
+    <SidebarInset role="main" className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      {isElectron ? <WorkspacePageHeader electron /> : null}
+      <Empty className="flex-1">
+        <EmptyHeader className="max-w-md">
+          <EmptyTitle>
+            <T>
+              Disconnected from <Var>{host}</Var>
+            </T>
+          </EmptyTitle>
+          <EmptyDescription>
+            {connectionStatusText(environment.connection, messages)}
+          </EmptyDescription>
+          <div className="mt-5 flex justify-center gap-2">
+            <Button size="sm" onClick={() => void retryNow(environment.environmentId)}>
+              <RefreshIcon size="md" />
+              <T>Try again</T>
+            </Button>
+            <Button size="sm" variant="outline" render={<Link to="/settings/connections" />}>
+              <T>Open Environments</T>
+            </Button>
+          </div>
+        </EmptyHeader>
+      </Empty>
+    </SidebarInset>
+  );
 }
 
 function IndexDraftLanding() {
@@ -50,6 +99,7 @@ function IndexDraftLanding() {
   const primary = usePrimaryEnvironment();
   const primaryHasSnapshot = useEnvironmentShellHasSnapshot(primary?.environmentId ?? null);
   const connected = useConnectedEnvironmentIds();
+  const { environments } = useEnvironments();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
@@ -119,7 +169,15 @@ function IndexDraftLanding() {
       />
     ) : null;
   }
-  // A pending environment cannot prove the workspace is empty.
+  // An unreachable host must say so; an empty workspace cannot be proven while it is away.
+  const unreachable = environments.find(
+    (environment) =>
+      environment.connection.phase !== "connected" &&
+      environment.connection.phase !== "connecting" &&
+      // Every supervisor starts here; a host the user switched off is not a disconnection.
+      environment.connection.phase !== "available",
+  );
+  if (unreachable !== undefined) return <HostDisconnectedState environment={unreachable} />;
   return bootstrapped ? <NoProjectsHero /> : null;
 }
 

@@ -61,6 +61,7 @@ import {
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
+import { ConnectionHostPolicy, directPairingEntry, isDirectPairingRoute } from "./singleHost.ts";
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
@@ -102,14 +103,46 @@ interface RegistrationOptions {
   readonly sshTunnelClaim?: string;
   readonly adopt?: number;
   readonly directPairing?: { readonly generation: number; readonly routeId: string };
+  /** Under a single-host policy, lets this registration take over from the bound host. */
+  readonly replaceHost?: boolean;
 }
 
 export class EnvironmentRegistry extends Context.Service<
   EnvironmentRegistry,
   {
+    /** Under a single-host policy, only the bound host, narrowed to its direct-pairing routes. */
     readonly entries: SubscriptionRef.SubscriptionRef<
       ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
     >;
+    /**
+     * Under a single-host policy, saved hosts that stay in storage but never connect until the
+     * user picks one with `selectHost` or pairs it again. Always empty otherwise.
+     */
+    readonly heldEntries: SubscriptionRef.SubscriptionRef<
+      ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+    >;
+    /** The host a single-host policy connects. Always none otherwise. */
+    readonly hostBinding: SubscriptionRef.SubscriptionRef<Option.Option<EnvironmentId>>;
+    /**
+     * The user's deliberate choice of a saved host under a single-host policy. Fails for a host
+     * without a direct-pairing route. Does nothing otherwise.
+     */
+    readonly selectHost: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<
+      void,
+      | EnvironmentNotRegisteredError
+      | ConnectionBlockedError
+      | Persistence.ConnectionPersistenceError
+    >;
+    /**
+     * Fails like `register` would when pairing `environmentId` cannot take over from the bound
+     * host, so pairing can check before spending a one-time code.
+     */
+    readonly assertCanBind: (
+      environmentId: EnvironmentId,
+      options?: { readonly replaceHost?: boolean },
+    ) => Effect.Effect<void, ConnectionBlockedError>;
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
@@ -258,6 +291,20 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const hostPolicy = yield* ConnectionHostPolicy;
+  const hostBindingStore = hostPolicy._tag === "SingleHost" ? hostPolicy.binding : undefined;
+  // An unreadable binding connects nothing and never lets the same-origin host bind over it.
+  const loadedBinding =
+    hostBindingStore === undefined
+      ? Option.some(Option.none<EnvironmentId>())
+      : yield* hostBindingStore.load.pipe(
+          Effect.asSome,
+          Effect.catch((error) =>
+            Effect.logWarning("Could not read the bound host.", { error }).pipe(
+              Effect.as(Option.none<Option.Option<EnvironmentId>>()),
+            ),
+          ),
+        );
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -307,8 +354,17 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     ),
   );
+  // Every saved host. Under a single-host policy, `visibleEntries` is the bound host only.
   const entries =
     yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialEntries);
+  const visibleEntries =
+    hostBindingStore === undefined
+      ? entries
+      : yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(new Map());
+  const heldEntries = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+  >(new Map());
+  const hostBinding = yield* SubscriptionRef.make(Option.flatten(loadedBinding));
   const networkStatus = yield* SubscriptionRef.make(yield* connectivity.status);
   const serviceScopes = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
@@ -323,6 +379,81 @@ export const make = Effect.gen(function* () {
   const lastConnectedRoutes = yield* Ref.make<ReadonlyMap<EnvironmentId, string>>(
     initialLastConnectedRoutes,
   );
+
+  const shownEntry = (
+    entry: ConnectionCatalogEntry,
+    bound: Option.Option<EnvironmentId>,
+    platformIds: ReadonlySet<EnvironmentId>,
+  ): ConnectionCatalogEntry | undefined => {
+    if (hostBindingStore === undefined) return entry;
+    const environmentId = entry.target.environmentId;
+    if (Option.getOrUndefined(bound) !== environmentId) return undefined;
+    return platformIds.has(environmentId) ? entry : directPairingEntry(entry);
+  };
+  /**
+   * The live supervisor for `next`, with the narrowed entry it should hold. A host the single-host
+   * policy now holds off loses its supervisor here, whatever raced with the binding change.
+   */
+  const liveLease = Effect.fn("EnvironmentRegistry.liveLease", { attributes: routineSpan })(
+    function* (environmentId: EnvironmentId, next: ConnectionCatalogEntry) {
+      const nextLeaseEntry = shownEntry(
+        next,
+        yield* SubscriptionRef.get(hostBinding),
+        yield* Ref.get(platformEnvironmentIds),
+      );
+      const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+      if (lease !== undefined && nextLeaseEntry === undefined) {
+        yield* closeServiceScope(environmentId);
+        return { lease: undefined, nextLeaseEntry };
+      }
+      return lease === undefined
+        ? { lease: undefined, nextLeaseEntry }
+        : { lease, nextLeaseEntry: nextLeaseEntry ?? next };
+    },
+  );
+  const publishLock = yield* Semaphore.make(1);
+  const publishHostView =
+    hostBindingStore === undefined
+      ? Effect.void
+      : publishLock.withPermits(1)(
+          Effect.gen(function* () {
+            const catalog = yield* SubscriptionRef.get(entries);
+            const bound = yield* SubscriptionRef.get(hostBinding);
+            const platformIds = yield* Ref.get(platformEnvironmentIds);
+            const previousVisible = yield* SubscriptionRef.get(visibleEntries);
+            const previousHeld = yield* SubscriptionRef.get(heldEntries);
+            const visible = new Map<EnvironmentId, ConnectionCatalogEntry>();
+            const held = new Map<EnvironmentId, ConnectionCatalogEntry>();
+            // Unchanged entries keep their identity so subscribers do not restart.
+            const keep = (
+              previous: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+              environmentId: EnvironmentId,
+              next: ConnectionCatalogEntry,
+            ) => {
+              const old = previous.get(environmentId);
+              return old !== undefined && Equal.equals(old, next) ? old : next;
+            };
+            for (const [environmentId, entry] of catalog) {
+              const shown = shownEntry(entry, bound, platformIds);
+              if (shown === undefined)
+                held.set(environmentId, keep(previousHeld, environmentId, entry));
+              else visible.set(environmentId, keep(previousVisible, environmentId, shown));
+            }
+            const same = (
+              a: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+              b: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+            ) => a.size === b.size && [...a].every(([id, entry]) => b.get(id) === entry);
+            if (!same(previousVisible, visible))
+              yield* SubscriptionRef.set(visibleEntries, visible);
+            if (!same(previousHeld, held)) yield* SubscriptionRef.set(heldEntries, held);
+          }),
+        );
+  const updateCatalog = (
+    f: (
+      current: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+    ) => ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+  ) => SubscriptionRef.update(entries, f).pipe(Effect.andThen(publishHostView));
+  yield* publishHostView;
   interface LeaseLock {
     readonly semaphore: Semaphore.Semaphore;
     readonly users: number;
@@ -378,10 +509,11 @@ export const make = Effect.gen(function* () {
         ),
     ).pipe(Effect.withSpan("EnvironmentRegistry.withLeaseLock", { attributes: routineSpan }));
 
+  /** The saved entry. A host a single-host policy holds off is not registered here. */
   const getEntry = Effect.fn("EnvironmentRegistry.getEntry", { attributes: routineSpan })(
     function* (environmentId: EnvironmentId) {
       const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
-      if (entry === undefined) {
+      if (entry === undefined || !(yield* SubscriptionRef.get(visibleEntries)).has(environmentId)) {
         return yield* new EnvironmentNotRegisteredError({
           environmentId,
         });
@@ -389,6 +521,15 @@ export const make = Effect.gen(function* () {
       return entry;
     },
   );
+  const getVisibleEntry = Effect.fn("EnvironmentRegistry.getVisibleEntry", {
+    attributes: routineSpan,
+  })(function* (environmentId: EnvironmentId) {
+    const entry = (yield* SubscriptionRef.get(visibleEntries)).get(environmentId);
+    if (entry === undefined) {
+      return yield* new EnvironmentNotRegisteredError({ environmentId });
+    }
+    return entry;
+  });
 
   const closeServiceScope = Effect.fn("EnvironmentRegistry.closeServiceScope")(function* (
     environmentId: EnvironmentId,
@@ -480,7 +621,7 @@ export const make = Effect.gen(function* () {
     return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
-        const entry = yield* getEntry(environmentId);
+        const entry = yield* getVisibleEntry(environmentId);
         const existing = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
         if (existing !== undefined) {
           if (Equal.equals(existing.entry, entry)) {
@@ -488,7 +629,13 @@ export const make = Effect.gen(function* () {
           }
           yield* closeServiceScope(environmentId);
         }
-        return yield* createServiceScope(entry);
+        const supervisor = yield* createServiceScope(entry);
+        // A binding switch can land while the supervisor is built; a host it held off keeps none.
+        if (!(yield* SubscriptionRef.get(visibleEntries)).has(environmentId)) {
+          yield* closeServiceScope(environmentId);
+          return yield* new EnvironmentNotRegisteredError({ environmentId });
+        }
+        return supervisor;
       }),
     );
   });
@@ -533,8 +680,8 @@ export const make = Effect.gen(function* () {
       let hadSupervisor = false;
       let needsReset = false;
       return Stream.concat(
-        Stream.fromEffect(SubscriptionRef.get(entries)),
-        SubscriptionRef.changes(entries),
+        Stream.fromEffect(SubscriptionRef.get(visibleEntries)),
+        SubscriptionRef.changes(visibleEntries),
       ).pipe(
         Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
         Stream.changesWith(
@@ -616,12 +763,13 @@ export const make = Effect.gen(function* () {
     }
 
     yield* closeServiceScope(target.environmentId);
-    yield* SubscriptionRef.update(entries, (current) => {
+    yield* updateCatalog((current) => {
       const next = new Map(current);
       next.set(target.environmentId, entry);
       return next;
     });
-    yield* createServiceScope(entry);
+    const shown = (yield* SubscriptionRef.get(visibleEntries)).get(target.environmentId);
+    if (shown !== undefined) yield* createServiceScope(shown);
   });
 
   const forgetRoutingTrust = (
@@ -673,6 +821,67 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  /**
+   * Persists and applies the bound host. A host that loses the binding stops at once; callers
+   * start the new one's supervisor outside its lease lock.
+   */
+  const setBinding = Effect.fn("EnvironmentRegistry.setBinding")(function* (
+    next: Option.Option<EnvironmentId>,
+  ) {
+    if (hostBindingStore === undefined) return;
+    const previous = yield* SubscriptionRef.get(hostBinding);
+    if (Option.getOrUndefined(previous) === Option.getOrUndefined(next)) return;
+    yield* hostBindingStore.save(next);
+    yield* SubscriptionRef.set(hostBinding, next);
+    yield* publishHostView;
+    if (Option.isSome(previous)) yield* closeServiceScope(previous.value);
+  });
+
+  const hostBindingConflict = Effect.fn("EnvironmentRegistry.hostBindingConflict")(function* (
+    environmentId: EnvironmentId,
+    options?: { readonly replaceHost?: boolean },
+  ) {
+    if (hostBindingStore === undefined || options?.replaceHost === true) return;
+    const bound = Option.getOrUndefined(yield* SubscriptionRef.get(hostBinding));
+    if (bound === undefined || bound === environmentId) return;
+    const host = (yield* SubscriptionRef.get(entries)).get(bound)?.target.label ?? bound;
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      failureCause: "host_binding_conflict",
+      ...translatableDetail(
+        msg`This device controls ${{ host }}. Replace that host to connect to a different one.`,
+      ),
+    });
+  });
+
+  const assertCanBind = Effect.fn("EnvironmentRegistry.assertCanBind")(function* (
+    environmentId: EnvironmentId,
+    options?: { readonly replaceHost?: boolean },
+  ) {
+    // The page's own host is never paired; a code redeemed for it would bind nothing.
+    if (
+      hostBindingStore !== undefined &&
+      (yield* Ref.get(platformEnvironmentIds)).has(environmentId) &&
+      Option.getOrUndefined(yield* SubscriptionRef.get(hostBinding)) !== environmentId
+    ) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(
+          msg("This is the host that serves this page. Pick it under Other saved hosts instead."),
+        ),
+      });
+    }
+    yield* hostBindingConflict(environmentId, options);
+  });
+
+  const notDirectPairing = () =>
+    new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg("This device connects only to a host it paired with directly. Pair the host again."),
+      ),
+    });
+
   // A sign-out cleanup waits for an adoption save in flight, then ends that listing's generation.
   const relayGeneration = yield* Ref.make(0);
   const relayAdoptionLock = yield* Semaphore.make(1);
@@ -694,6 +903,13 @@ export const make = Effect.gen(function* () {
         }
         if (options?.knownAddressOnly === true) {
           yield* assertKnownAddress(incoming);
+        }
+        if (hostBindingStore !== undefined) {
+          if (options?.adopt !== undefined) return false;
+          if (options?.directPairing !== undefined || !isDirectPairingRoute(incoming)) {
+            return yield* notDirectPairing();
+          }
+          yield* hostBindingConflict(environmentId, options);
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
@@ -743,6 +959,14 @@ export const make = Effect.gen(function* () {
           new Set(current).add(environmentId),
         );
         yield* forgetLastConnectedRoute(environmentId);
+        if (hostBindingStore !== undefined) {
+          // Pairing is the user's deliberate choice of this host.
+          if (!entry.enabled) {
+            yield* registrations.setEnabled(environmentId, true);
+            entry = { ...entry, enabled: true };
+          }
+          yield* setBinding(Option.some(environmentId));
+        }
         yield* installEntryLocked(entry);
         return true;
       }),
@@ -950,7 +1174,7 @@ export const make = Effect.gen(function* () {
             return next;
           });
           yield* closeServiceScope(environmentId);
-          yield* SubscriptionRef.update(entries, (current) => {
+          yield* updateCatalog((current) => {
             const next = new Map(current);
             next.delete(environmentId);
             return next;
@@ -1007,14 +1231,66 @@ export const make = Effect.gen(function* () {
   // Untraced: platforms repeat unchanged registrations every few seconds, and a
   // span per poll would make idle clients export traces continuously.
   const reconcilePlatform = Effect.fnUntraced(function* (
+    offered: ReadonlyArray<PlatformConnectionRegistration>,
+  ) {
+    // A single-host client takes only the page's own host, never secondary local backends.
+    const platformRegistrations =
+      hostBindingStore === undefined
+        ? offered
+        : offered.filter((registration) => registration._tag === "PrimaryConnectionRegistration");
+    if (!Equal.equals(appliedPlatformRegistrations, platformRegistrations)) {
+      appliedPlatformRegistrations = undefined;
+      if (yield* applyPlatformRegistrations(platformRegistrations)) {
+        appliedPlatformRegistrations = platformRegistrations;
+      }
+    }
+    yield* bindSameOriginHost(platformRegistrations);
+  }, reconcileLock.withPermits(1));
+
+  /** The host that serves this page binds itself when nothing is bound: same-origin bootstrap. */
+  const bindSameOriginHost = Effect.fnUntraced(function* (
     platformRegistrations: ReadonlyArray<PlatformConnectionRegistration>,
   ) {
-    if (Equal.equals(appliedPlatformRegistrations, platformRegistrations)) return;
-    appliedPlatformRegistrations = undefined;
-    if (yield* applyPlatformRegistrations(platformRegistrations)) {
-      appliedPlatformRegistrations = platformRegistrations;
-    }
-  }, reconcileLock.withPermits(1));
+    if (hostBindingStore === undefined || Option.isNone(loadedBinding)) return;
+    if (Option.isSome(yield* SubscriptionRef.get(hostBinding))) return;
+    const primary = platformRegistrations.find(
+      (registration) => registration._tag === "PrimaryConnectionRegistration",
+    );
+    if (primary === undefined) return;
+    const environmentId = primary.target.environmentId;
+    if (!(yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
+    yield* setBinding(Option.some(environmentId)).pipe(
+      Effect.andThen(acquireSupervisor(environmentId)),
+      Effect.catch((error) => Effect.logWarning("Could not bind the page's own host.", { error })),
+    );
+  });
+
+  const selectHost = Effect.fn("EnvironmentRegistry.selectHost")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    if (hostBindingStore === undefined) return;
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (entry === undefined) {
+          return yield* new EnvironmentNotRegisteredError({ environmentId });
+        }
+        const platform = (yield* Ref.get(platformEnvironmentIds)).has(environmentId);
+        if (!platform && directPairingEntry(entry) === undefined) {
+          return yield* notDirectPairing();
+        }
+        if (!platform && !entry.enabled) {
+          yield* registrations.setEnabled(environmentId, true);
+          yield* updateCatalog((current) =>
+            new Map(current).set(environmentId, { ...entry, enabled: true }),
+          );
+        }
+        yield* setBinding(Option.some(environmentId));
+      }),
+    );
+    yield* acquireSupervisor(environmentId).pipe(Effect.asVoid);
+  });
 
   /** Callers hold its lease lock. */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
@@ -1025,10 +1301,16 @@ export const make = Effect.gen(function* () {
         environmentId,
       });
     }
-    const entry = yield* getEntry(environmentId);
+    const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+    if (entry === undefined) {
+      return yield* new EnvironmentNotRegisteredError({ environmentId });
+    }
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
+    if (Option.getOrUndefined(yield* SubscriptionRef.get(hostBinding)) === environmentId) {
+      yield* setBinding(Option.none());
+    }
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
@@ -1041,7 +1323,7 @@ export const make = Effect.gen(function* () {
       return next;
     });
     yield* forgetLastConnectedRoute(environmentId);
-    yield* SubscriptionRef.update(entries, (current) => {
+    yield* updateCatalog((current) => {
       const next = new Map(current);
       next.delete(environmentId);
       return next;
@@ -1103,7 +1385,11 @@ export const make = Effect.gen(function* () {
     return yield* withLeaseLock(
       input.environmentId,
       Effect.gen(function* () {
-        if ((yield* Ref.get(platformEnvironmentIds)).has(input.environmentId)) {
+        // A single-host client uses only the routes it paired, never ones the host reports.
+        if (
+          hostBindingStore !== undefined ||
+          (yield* Ref.get(platformEnvironmentIds)).has(input.environmentId)
+        ) {
           return Option.none<ConnectionCatalogEntry>();
         }
         const entry = (yield* SubscriptionRef.get(entries)).get(input.environmentId);
@@ -1133,16 +1419,14 @@ export const make = Effect.gen(function* () {
           yield* profiles.put(profile);
         }
         yield* registrations.setRoutes(input.environmentId, persistedRoutes(next));
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(input.environmentId);
+        const { lease, nextLeaseEntry } = yield* liveLease(input.environmentId, next);
         if (lease !== undefined) {
-          yield* lease.supervisor.updateEntry?.(next) ?? Effect.void;
+          yield* lease.supervisor.updateEntry?.(nextLeaseEntry) ?? Effect.void;
           yield* SubscriptionRef.update(serviceScopes, (current) =>
-            new Map(current).set(input.environmentId, { ...lease, entry: next }),
+            new Map(current).set(input.environmentId, { ...lease, entry: nextLeaseEntry }),
           );
         }
-        yield* SubscriptionRef.update(entries, (current) =>
-          new Map(current).set(input.environmentId, next),
-        );
+        yield* updateCatalog((current) => new Map(current).set(input.environmentId, next));
         return Option.some(next);
       }).pipe(Effect.uninterruptible),
     ).pipe(
@@ -1196,8 +1480,13 @@ export const make = Effect.gen(function* () {
         const entry = yield* userEntry(environmentId);
         const routes = connectionRoutes(entry);
         const byId = new Map(routes.map((route) => [connectionRouteId(route.target), route]));
-        const reordered = routeIds.flatMap((id) => byId.get(id) ?? []);
-        if (reordered.length !== routes.length || new Set(routeIds).size !== routes.length) {
+        // A single-host client lists only direct routes; the hidden ones keep their saved order.
+        const orderedIds =
+          hostBindingStore === undefined
+            ? routeIds
+            : [...routeIds, ...[...byId.keys()].filter((id) => !routeIds.includes(id))];
+        const reordered = orderedIds.flatMap((id) => byId.get(id) ?? []);
+        if (reordered.length !== routes.length || new Set(orderedIds).size !== routes.length) {
           return yield* new ConnectionBlockedError({
             reason: "configuration",
             ...translatableDetail(msg("The route order must list every saved route once.")),
@@ -1227,15 +1516,13 @@ export const make = Effect.gen(function* () {
           yield* registrations.setRoutes(environmentId, persistedRoutes(next));
         }
         // The live service keeps running: only the labels changed.
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+        const { lease, nextLeaseEntry } = yield* liveLease(environmentId, next);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) =>
-            new Map(current).set(environmentId, { ...lease, entry: next }),
+            new Map(current).set(environmentId, { ...lease, entry: nextLeaseEntry }),
           );
         }
-        yield* SubscriptionRef.update(entries, (current) =>
-          new Map(current).set(environmentId, next),
-        );
+        yield* updateCatalog((current) => new Map(current).set(environmentId, next));
         return Option.some(next);
       }).pipe(Effect.uninterruptible),
     );
@@ -1306,23 +1593,23 @@ export const make = Effect.gen(function* () {
         const next: ConnectionCatalogEntry = { ...(retryUnsupported ? rest : entry), enabled };
         // Update the lease in place so the supervisor keeps its generation and
         // durable streams; `installEntryLocked` would tear it down instead.
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+        const { lease, nextLeaseEntry } = yield* liveLease(environmentId, next);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) => {
             const nextScopes = new Map(current);
-            nextScopes.set(environmentId, { ...lease, entry: next });
+            nextScopes.set(environmentId, { ...lease, entry: nextLeaseEntry });
             return nextScopes;
           });
         }
-        yield* SubscriptionRef.update(entries, (current) => {
+        yield* updateCatalog((current) => {
           const nextEntries = new Map(current);
           nextEntries.set(environmentId, next);
           return nextEntries;
         });
         if (lease !== undefined) {
           yield* enabled ? lease.supervisor.connect : lease.supervisor.disconnect;
-        } else if (enabled) {
-          yield* createServiceScope(next);
+        } else if (enabled && nextLeaseEntry !== undefined) {
+          yield* createServiceScope(nextLeaseEntry);
         }
         // The supervisor only owns the RPC session. A managed SSH backend and
         // its tunnel outlive it, so switching off tears those down as well.
@@ -1358,15 +1645,15 @@ export const make = Effect.gen(function* () {
         });
         const { pinned: _previousPinned, ...rest } = entry;
         const next: ConnectionCatalogEntry = pinned ? { ...rest, pinned: true } : rest;
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+        const { lease, nextLeaseEntry } = yield* liveLease(environmentId, next);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) => {
             const nextScopes = new Map(current);
-            nextScopes.set(environmentId, { ...lease, entry: next });
+            nextScopes.set(environmentId, { ...lease, entry: nextLeaseEntry });
             return nextScopes;
           });
         }
-        yield* SubscriptionRef.update(entries, (current) => {
+        yield* updateCatalog((current) => {
           const nextEntries = new Map(current);
           nextEntries.set(environmentId, next);
           return nextEntries;
@@ -1437,23 +1724,25 @@ export const make = Effect.gen(function* () {
                 unsupportedReason: error.message,
                 ...(error.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
               };
-        const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+        const { lease, nextLeaseEntry } = yield* liveLease(environmentId, next);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) =>
-            new Map(current).set(environmentId, { ...lease, entry: next }),
+            new Map(current).set(environmentId, { ...lease, entry: nextLeaseEntry }),
           );
           if (error !== null) yield* lease.supervisor.disconnect;
           else if (next.enabled) yield* lease.supervisor.connect;
         }
-        yield* SubscriptionRef.update(entries, (current) =>
-          new Map(current).set(environmentId, next),
-        );
+        yield* updateCatalog((current) => new Map(current).set(environmentId, next));
       }),
     );
   });
 
   return EnvironmentRegistry.of({
-    entries,
+    entries: visibleEntries,
+    heldEntries,
+    hostBinding,
+    selectHost,
+    assertCanBind,
     networkStatus,
     start,
     register,

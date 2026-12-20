@@ -95,6 +95,8 @@ export const ConnectionFailureCause = Schema.Literals([
   "tunnel_pending",
   "tunnel_not_enabled",
   "approval_pending",
+  /** A single-host client already controls another host; pairing again must replace it. */
+  "host_binding_conflict",
 ]);
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 
