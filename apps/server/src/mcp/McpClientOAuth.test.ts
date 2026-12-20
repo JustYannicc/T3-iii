@@ -267,6 +267,33 @@ it.effect("ignores metadata that names another issuer", () =>
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("says what to fix when a server with a client in settings can't sign in", () =>
+  Effect.gen(function* () {
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    // No sign-in found: settings still offer one, and starting it says what to check.
+    const spoofed = yield* oauthServer({ issuer: "https://issuer.example" });
+    const lost: ResolvedMcpServer = {
+      name: "lost",
+      transport: { type: "http", url: spoofed.url, headers: [], oauth: { clientId: "mine" } },
+    };
+    assert.strictEqual(yield* oauth.status(lost), "signedOut");
+    assert.include((yield* Effect.flip(oauth.start(lost))).detail, "couldn't find its sign-in");
+
+    // The issuer sends the browser back refusing the client.
+    const mock = yield* oauthServer();
+    const refused: ResolvedMcpServer = {
+      name: "refused",
+      transport: { type: "http", url: mock.url, headers: [], oauth: { clientId: "mine" } },
+    };
+    const callback = approve((yield* oauth.start(refused)).authorizationUrl);
+    callback.searchParams.delete("code");
+    callback.searchParams.set("error", "unauthorized_client");
+    const error = yield* Effect.flip(oauth.complete(refused, callback.toString()));
+    assert.include(error.detail, "refused the sign-in (unauthorized_client)");
+    assert.deepStrictEqual(mock.grants, []);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("refreshes a Basic-only client with Basic, and a new client ID needs a new sign-in", () =>
   Effect.gen(function* () {
     const mock = yield* oauthServer({ basicOnly: true });

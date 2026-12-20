@@ -101,6 +101,13 @@ const OAUTH_ERROR_CODES: ReadonlySet<string> = new Set([
   "server_error",
   "temporarily_unavailable",
 ]);
+/** Authorization errors (RFC 6749 §4.1.2.1) that point at the client in settings. */
+const CLIENT_AUTHORIZATION_ERRORS: ReadonlySet<string> = new Set([
+  "invalid_request",
+  "unauthorized_client",
+  "unsupported_response_type",
+  "invalid_scope",
+]);
 const DISCOVERY_TTL_MS = 10 * 60_000;
 /** Metadata and token responses are small JSON; a larger body is not one T3 will hold. */
 const MAX_RESPONSE_BYTES = 256 * 1024;
@@ -506,7 +513,15 @@ const make = Effect.gen(function* () {
     }
     const discovery = yield* discover(url);
     if (discovery === null) {
-      return yield* fail(server, `${server.name} doesn't offer an OAuth sign-in.`);
+      if (configuredOAuth(server) === undefined) {
+        return yield* fail(server, `${server.name} doesn't offer an OAuth sign-in.`);
+      }
+      // An outage reads the same as missing metadata, so the next try looks again.
+      discovered.delete(url);
+      return yield* fail(
+        server,
+        `${server.name} has an OAuth client in settings, but T3 Code couldn't find its sign-in. Try again; if it keeps failing, check the address and the server's OAuth metadata.`,
+      );
     }
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
@@ -608,11 +623,14 @@ const make = Effect.gen(function* () {
     }
     const code = callback.searchParams.get("code");
     if (code === null) {
+      const refused = callback.searchParams.get("error") ?? "";
       return yield* fail(
         server,
-        callback.searchParams.get("error") === "access_denied"
+        refused === "access_denied"
           ? `The sign-in to ${server.name} was declined.`
-          : `${server.name} didn't finish the sign-in. Start again.`,
+          : attempt.configuredClient && CLIENT_AUTHORIZATION_ERRORS.has(refused)
+            ? `${server.name} refused the sign-in (${refused}). Check its OAuth client in settings.`
+            : `${server.name} didn't finish the sign-in. Start again.`,
       );
     }
     const granted = yield* tokenRequest(
@@ -808,7 +826,10 @@ const make = Effect.gen(function* () {
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
     if ((yield* discover(url)) !== null) return "signedOut" as const;
-    if (yield* answers(url)) return "noSignIn" as const;
+    // A client in settings makes it T3's to sign in: Sign in then says why it can't.
+    if (yield* answers(url)) {
+      return configuredOAuth(server) === undefined ? ("noSignIn" as const) : ("signedOut" as const);
+    }
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);
     return "unreachable" as const;
