@@ -152,6 +152,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.workflowsGetDefinition]: AuthFilesystemReadScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.secretsStorePasted]: AuthOrchestrationOperateScope,
+  [WS_METHODS.secretsFindKept]: AuthProvidersManageScope,
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
   // Delivery logs hold request bodies, so they need the same scope as the URL.
   [WS_METHODS.scheduledTasksListWebhookDeliveries]: AuthOrchestrationOperateScope,
@@ -365,9 +366,10 @@ const requiredScopesForRpcCall = (
   }
   // A reference answer has the server read a secret the caller names, as a saved reference does.
   // Typed values can use any field names, so the answer's type decides, not its shape.
+  // Keeping or lending a key gives a service the person's credential, as a saved setting does.
   if (
     method === WS_METHODS.secretsAnswerRequest &&
-    decodeSecretRequestAnswer(payload).answer.type === "reference"
+    ["reference", "keep", "pick"].includes(decodeSecretRequestAnswer(payload).answer.type)
   ) {
     return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
   }

@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as SecretKeeperCore from "@t3tools/secret-provider-core/server/SecretKeeper";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -186,6 +187,7 @@ const layerBase = Layer.mergeAll(
   SqlitePersistence.layerMemory,
   BackgroundPolicy.layer.pipe(Layer.provide(layerHostPowerMonitor)),
   SecretResolverCore.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
+  SecretKeeperCore.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
 ).pipe(Layer.provideMerge(layerRoot));
 

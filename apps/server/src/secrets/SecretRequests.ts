@@ -8,10 +8,16 @@ import {
   SecretRequestError,
   type OrchestrationV2TurnItem,
   type ProjectId,
+  KeptSecretName,
+  SecretRequestKept,
   type SecretReference,
   type SecretRequestAnswerInput,
+  type SecretRequestFindKeptInput,
+  type SecretRequestKeep,
   type ThreadId,
 } from "@t3tools/contracts";
+import type { SecretKeepError } from "@t3tools/secret-provider-core/server/keeping";
+import * as SecretKeeper from "@t3tools/secret-provider-core/server/SecretKeeper";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
 import * as Clock from "effect/Clock";
@@ -35,14 +41,34 @@ const SECRET_REF_PREFIX = "secret-ref:";
 const storeName = (ref: SecretRef) => `secret-request-${ref.slice(SECRET_REF_PREFIX.length)}`;
 const REF_PATTERN = /^secret-ref:[0-9a-f]{32}$/;
 const SECRET_REF_TTL_MS = 24 * 60 * 60 * 1000;
-const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.bin$/;
+// Kept-key cards also pin the keeper they opened with here, in the same shape and lifetime.
+const STORE_NAME_PATTERN = /^((?:secret|kept)-request-[0-9a-f]{32})\.bin$/;
 const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
+/** How long a keep answer waits for the service to take the key before the card can retry. */
+const KEPT_BINDING_WAIT = "30 seconds";
+
+const KEEP_FAILURES = {
+  unavailable: "keep_unavailable",
+  name_taken: "name_taken",
+  name_shared: "name_shared",
+  not_findable: "not_findable",
+  request_closed: "already_answered",
+  refused: "not_findable",
+  purpose_mismatch: "purpose_mismatch",
+  keeper_changed: "keeper_changed",
+  unsupported: "keep_unsupported",
+  consumer_failed: "consumer_failed",
+  consumer_pending: "consumer_pending",
+} as const satisfies Record<SecretKeepError["reason"], SecretRequestError["reason"]>;
+const keepFailure = (error: SecretKeepError) =>
+  new SecretRequestError({ reason: KEEP_FAILURES[error.reason], cause: error });
 
 const StoredSecret = Schema.fromJsonString(
   Schema.Struct({ projectId: Schema.String, value: Schema.String, savedAt: Schema.Number }),
 );
 const encodeStored = Schema.encodeEffect(StoredSecret);
 const decodeStored = Schema.decodeUnknownOption(StoredSecret);
+const decodeKeptUse = Schema.decodeUnknownOption(SecretRequestKept);
 
 type SecretRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "secret_request" }>;
 /** `undefined` names the value of a request without fields. */
@@ -75,6 +101,28 @@ export class SecretRequests extends Context.Service<
   SecretRequests,
   {
     readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
+    /**
+     * Opens a keep request at the secret provider before its card exists. `reused` is a key the
+     * provider already lends for exactly this name and purpose, and its service holds: no card.
+     */
+    readonly askKept: (input: {
+      readonly threadId: ThreadId;
+      readonly turnItemId: string;
+      readonly projectId: ProjectId;
+      readonly keep: SecretRequestKeep;
+    }) => Effect.Effect<
+      { readonly reused: SecretRequestKept } | { readonly ask: true },
+      SecretRequestError
+    >;
+    /** Names for what the person typed on a pending keep card. Never values. */
+    readonly findKept: (
+      input: SecretRequestFindKeptInput,
+    ) => Effect.Effect<ReadonlyArray<KeptSecretName>, SecretRequestError>;
+    /** Ends a keep card's request at the provider when the card closes unanswered. */
+    readonly closeKept: (input: {
+      readonly threadId: ThreadId;
+      readonly turnItemId: string;
+    }) => Effect.Effect<void>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId: string;
@@ -108,6 +156,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const resolver = yield* SecretResolver.SecretResolver;
+  const keeper = yield* SecretKeeper.SecretKeeper;
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
 
@@ -156,13 +205,9 @@ const make = Effect.gen(function* () {
   // One answer at a time: fields are stored one by one, so two racing answers could otherwise
   // each keep some of their values on one card.
   const answerLock = yield* Semaphore.make(1);
-  const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(function* (
-    input,
+  const answerTyped = Effect.fn("SecretRequests.answerTyped")(function* (
+    input: SecretRequestAnswerInput,
   ) {
-    yield* Effect.annotateCurrentSpan({
-      "orchestration_v2.thread_id": input.threadId,
-      "secret_request.answer": input.answer.type,
-    });
     const records = yield* threadManagement
       .getThreadRecords(input.threadId, ["runs", "turnItems"], {
         turnItemTypes: ["secret_request"],
@@ -263,6 +308,185 @@ const make = Effect.gen(function* () {
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
   }, answerLock.withPermits(1));
+
+  // Opaque and short for the provider, and stable for one card across retries and restarts.
+  const keepRequestKey = (threadId: ThreadId, turnItemId: string) =>
+    refFor(threadId, turnItemId, "\u0000keep").pipe(
+      Effect.map((ref) => ref.slice(SECRET_REF_PREFIX.length)),
+    );
+
+  const loadCard = Effect.fn("SecretRequests.loadCard")(function* (
+    threadId: ThreadId,
+    turnItemId: string,
+  ) {
+    const records = yield* threadManagement
+      .getThreadRecords(threadId, ["runs", "turnItems"], {
+        turnItemTypes: ["secret_request"],
+        messageRoles: [],
+      })
+      .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })));
+    const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
+    if (item?.type !== "secret_request" || item.runId === null || item.nodeId === null) {
+      return yield* new SecretRequestError({ reason: "not_found" });
+    }
+    return { records, item };
+  });
+
+  const pinName = (requestKey: string) => `kept-request-${requestKey}`;
+  const pinKeeper = Effect.fn("SecretRequests.pinKeeper")(function* (
+    requestKey: string,
+    projectId: ProjectId,
+    keeperId: string,
+  ) {
+    const encoded = yield* encodeStored({
+      projectId,
+      value: keeperId,
+      savedAt: yield* Clock.currentTimeMillis,
+    }).pipe(Effect.orDie);
+    yield* store
+      .set(pinName(requestKey), new TextEncoder().encode(encoded))
+      .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })));
+  });
+  // No pin means the card was not opened by this server's keeper, so nothing may be sent.
+  const pinnedKeeper = Effect.fn("SecretRequests.pinnedKeeper")(function* (requestKey: string) {
+    const stored = yield* store.get(pinName(requestKey)).pipe(Effect.orElseSucceed(Option.none));
+    const pinned = Option.flatMap(stored, (bytes) => decodeStored(new TextDecoder().decode(bytes)));
+    if (Option.isNone(pinned)) return yield* new SecretRequestError({ reason: "keeper_changed" });
+    return pinned.value.value;
+  });
+  const decodeKept = (use: unknown) =>
+    Effect.fromOption(decodeKeptUse(use)).pipe(
+      Effect.mapError((cause) => new SecretRequestError({ reason: "consumer_failed", cause })),
+    );
+
+  // The provider keeps the value; this server stores none and records only where it is used.
+  const answerKept = Effect.fn("SecretRequests.answerKept")(function* (
+    input: SecretRequestAnswerInput,
+    item: SecretRequestItem,
+    runIsLive: boolean,
+  ) {
+    if (item.secretStatus !== "pending") {
+      return yield* new SecretRequestError({ reason: "already_answered" });
+    }
+    if (!runIsLive) return yield* new SecretRequestError({ reason: "agent_stopped" });
+    const { answer } = input;
+    if (answer.type !== "decline" && answer.type !== "keep" && answer.type !== "pick") {
+      // An app from before keep cards answers with a plain value it would expect us to hold.
+      return yield* new SecretRequestError({ reason: "fields_mismatch" });
+    }
+    const requestKey = yield* keepRequestKey(input.threadId, item.id);
+    const keeperId = yield* pinnedKeeper(requestKey);
+    const kept =
+      answer.type === "decline"
+        ? undefined
+        : yield* (
+            answer.type === "keep"
+              ? keeper.keep({
+                  keeper: keeperId,
+                  requestKey,
+                  name: answer.name,
+                  value: answer.secret,
+                  wait: KEPT_BINDING_WAIT,
+                })
+              : keeper.pick({
+                  keeper: keeperId,
+                  requestKey,
+                  name: answer.name,
+                  wait: KEPT_BINDING_WAIT,
+                })
+          ).pipe(Effect.mapError(keepFailure), Effect.flatMap(decodeKept));
+    if (kept === undefined) {
+      yield* keeper.close({ keeper: keeperId, requestKey, outcome: "declined" });
+    }
+    const secretStatus = kept === undefined ? "declined" : "saved";
+    yield* threadManagement
+      .dispatch({
+        type: "secret_request.record",
+        commandId: CommandId.make(`secret-request:${item.id}:${secretStatus}`),
+        threadId: input.threadId,
+        runId: item.runId!,
+        nodeId: item.nodeId!,
+        turnItemId: item.id,
+        label: item.label,
+        reason: item.reason,
+        ...(item.url === undefined ? {} : { url: item.url }),
+        ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
+        ...(item.keep === undefined ? {} : { keep: item.keep }),
+        ...(kept === undefined ? {} : { kept }),
+        secretStatus,
+      })
+      .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })));
+    yield* removeLogged(pinName(requestKey));
+  });
+
+  const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(
+    function* (input) {
+      yield* Effect.annotateCurrentSpan({
+        "orchestration_v2.thread_id": input.threadId,
+        "secret_request.answer": input.answer.type,
+      });
+      const { records, item } = yield* loadCard(input.threadId, input.turnItemId);
+      if (item.keep !== undefined) {
+        const run = records.runs.find((candidate) => candidate.id === item.runId);
+        const runIsLive =
+          run !== undefined && !ThreadManagementService.isTerminalRunStatus(run.status);
+        return yield* answerKept(input, item, runIsLive);
+      }
+      if (input.answer.type === "keep" || input.answer.type === "pick") {
+        return yield* new SecretRequestError({ reason: "not_a_keep_request" });
+      }
+      return yield* answerTyped(input);
+    },
+  );
+
+  const askKept: SecretRequests["Service"]["askKept"] = Effect.fn("SecretRequests.askKept")(
+    function* (input) {
+      const { name, service, site, account } = input.keep;
+      const requestKey = yield* keepRequestKey(input.threadId, input.turnItemId);
+      const asked = yield* keeper
+        .ask({
+          requestKey,
+          purpose: {
+            project: input.projectId,
+            service,
+            ...(site === undefined ? {} : { site }),
+            ...(account === undefined ? {} : { account }),
+          },
+          ...(name === undefined ? {} : { name }),
+        })
+        .pipe(Effect.mapError(keepFailure));
+      if ("reused" in asked) return { reused: yield* decodeKept(asked.reused) };
+      yield* pinKeeper(requestKey, input.projectId, asked.keeper);
+      return { ask: true as const };
+    },
+  );
+
+  const findKept: SecretRequests["Service"]["findKept"] = Effect.fn("SecretRequests.findKept")(
+    function* (input) {
+      const { item } = yield* loadCard(input.threadId, input.turnItemId);
+      if (item.keep === undefined) {
+        return yield* new SecretRequestError({ reason: "not_a_keep_request" });
+      }
+      if (item.secretStatus !== "pending") {
+        return yield* new SecretRequestError({ reason: "already_answered" });
+      }
+      const requestKey = yield* keepRequestKey(input.threadId, item.id);
+      const names = yield* keeper
+        .find({ keeper: yield* pinnedKeeper(requestKey), requestKey, query: input.query })
+        .pipe(Effect.mapError(keepFailure));
+      return names.filter(Schema.is(KeptSecretName));
+    },
+  );
+
+  const closeKept: SecretRequests["Service"]["closeKept"] = Effect.fn("SecretRequests.closeKept")(
+    function* (input) {
+      const requestKey = yield* keepRequestKey(input.threadId, input.turnItemId);
+      const keeperId = yield* pinnedKeeper(requestKey).pipe(Effect.option);
+      if (Option.isNone(keeperId)) return;
+      yield* keeper.close({ keeper: keeperId.value, requestKey, outcome: "cancelled" });
+      yield* removeLogged(pinName(requestKey));
+    },
+  );
 
   const savedRef: SecretRequests["Service"]["savedRef"] = Effect.fn("SecretRequests.savedRef")(
     function* (input) {
@@ -467,7 +691,16 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted });
+  return SecretRequests.of({
+    answer,
+    askKept,
+    findKept,
+    closeKept,
+    savedRef,
+    consume,
+    saveToFile,
+    savePasted,
+  });
 });
 
 export const layer = Layer.effect(SecretRequests, make);

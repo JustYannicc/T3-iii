@@ -14,6 +14,39 @@ export function secretRequestPageUrl(value: string): URL | null {
   }
 }
 
+/** A kept key's name, as secret names are written elsewhere. */
+export const KeptSecretName = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[A-Z][A-Z0-9_]{0,63}$/),
+);
+export type KeptSecretName = typeof KeptSecretName.Type;
+
+// The secret provider checks these against its own services; here they only stay one token.
+const KeepIdentifier = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(255),
+  Schema.isPattern(/^\S+$/),
+);
+
+/**
+ * A key a secret provider keeps for one of its own services, used there and never handed to T3
+ * or the agent. A later request with the same name and purpose in the project reuses it.
+ */
+export const SecretRequestKeep = Schema.Struct({
+  name: Schema.optional(KeptSecretName),
+  service: KeepIdentifier,
+  site: Schema.optional(KeepIdentifier),
+  account: Schema.optional(KeepIdentifier),
+});
+export type SecretRequestKeep = typeof SecretRequestKeep.Type;
+
+/** Where the service actually uses a kept key, as its provider reports it. */
+export const SecretRequestKept = Schema.Struct({
+  name: KeptSecretName,
+  service: KeepIdentifier,
+  site: Schema.optional(KeepIdentifier),
+  account: Schema.optional(KeepIdentifier),
+});
+export type SecretRequestKept = typeof SecretRequestKept.Type;
+
 /** Server stores the value under a one-use SecretRef; the thread learns only status. */
 export const SecretRequestAnswerInput = Schema.Struct({
   threadId: ThreadId,
@@ -28,9 +61,28 @@ export const SecretRequestAnswerInput = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
+    /** A keep request: the provider keeps the value as `name`; the server keeps no copy. */
+    Schema.Struct({
+      type: Schema.Literal("keep"),
+      name: KeptSecretName,
+      secret: TrimmedNonEmptyString,
+    }),
+    /** A keep request: lend a key the person found with `secrets.findKept`. */
+    Schema.Struct({ type: Schema.Literal("pick"), name: KeptSecretName }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
+
+/** Names for what the person typed on a pending keep card; never values, never to the agent. */
+export const SecretRequestFindKeptInput = Schema.Struct({
+  threadId: ThreadId,
+  turnItemId: TurnItemId,
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+});
+export type SecretRequestFindKeptInput = typeof SecretRequestFindKeptInput.Type;
+
+export const SecretRequestFindKeptResult = Schema.Struct({ names: Schema.Array(KeptSecretName) });
+export type SecretRequestFindKeptResult = typeof SecretRequestFindKeptResult.Type;
 
 /** A key pasted into the composer, kept out of chat in an owner-only file like a `file` answer. */
 export const SecretStorePastedInput = Schema.Struct({
@@ -67,6 +119,18 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
     "That secretRef was already used or does not exist. Ask the user again with request_secret.",
   ref_expired: "That secretRef expired. Ask the user again with request_secret.",
   consume_failed: "Could not use that secretRef. Try again.",
+  keep_unsupported: "No secret provider here can keep keys.",
+  keep_unavailable: "The secret provider did not answer. Try again.",
+  name_taken: "A key with that name already exists. Search for it instead.",
+  name_shared: "That key is already used by something else, so it can't be lent here.",
+  not_findable: "That key can't be used here.",
+  consumer_failed: "The service could not take this key. Check it and try again.",
+  consumer_pending: "The key is saved, but the service hasn't taken it yet. Try again in a moment.",
+  not_a_keep_request: "This request does not keep keys.",
+  purpose_mismatch:
+    "This request was opened for another use. Ask again with a new clientRequestId.",
+  keeper_changed:
+    "The secret provider changed since this card opened, so nothing was sent. Ask again for a new card.",
   not_a_file_request:
     'The user did not save this secret for shell use. Ask again with request_secret and delivery: "file".',
 } as const;

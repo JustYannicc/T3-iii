@@ -12823,6 +12823,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.placeholder === undefined ? {} : { placeholder: command.placeholder }),
             ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
             ...(command.fields === undefined ? {} : { fields: command.fields }),
+            ...(command.keep === undefined ? {} : { keep: command.keep }),
+            ...(command.kept === undefined ? {} : { kept: command.kept }),
             secretStatus: command.secretStatus,
           };
       if (

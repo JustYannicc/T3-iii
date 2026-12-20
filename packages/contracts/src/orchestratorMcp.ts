@@ -34,7 +34,7 @@ import {
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
 } from "./threadPullRequest.ts";
-import { secretRequestPageUrl } from "./secretRequest.ts";
+import { SecretRequestKeep, secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
@@ -1078,6 +1078,10 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
   value: Schema.optional(PastedSecretValue).annotate({
     description: "Pasted in this thread; no card.",
   }),
+  keep: Schema.optional(SecretRequestKeep).annotate({
+    description:
+      "An API key a service's own tools use, kept by `name` for this project; never shown to you. `account`/`site` only if named.",
+  }),
   /** Default 10 minutes. */
   timeoutMs: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 60 * 60 * 1_000 })),
@@ -1101,6 +1105,15 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
       description:
         "Owner-only file with the value. Read it inside commands and never print it. Deleted after 24 hours.",
     }),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("saved"),
+    kept: Schema.Struct({
+      name: Schema.String,
+      service: Schema.String,
+      site: Schema.optional(Schema.String),
+      account: Schema.optional(Schema.String),
+    }).annotate({ description: "The service has it; use its tools. Reuse with this `name`." }),
   }),
   Schema.Struct({
     status: Schema.Literal("saved"),

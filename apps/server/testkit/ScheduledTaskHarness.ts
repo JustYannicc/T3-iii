@@ -9,6 +9,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as SecretKeeper from "@t3tools/secret-provider-core/server/SecretKeeper";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as DateTime from "effect/DateTime";
@@ -144,6 +145,10 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     drivers: [],
     secretProviders: Effect.succeed({}),
   }).pipe(Layer.provide(layerNode));
+  const layerSecretKeeper = SecretKeeper.layer({
+    drivers: [],
+    secretProviders: Effect.succeed({}),
+  }).pipe(Layer.provide(layerNode));
 
   const layerIdentityResolver = Layer.succeed(
     RepositoryIdentityResolver.RepositoryIdentityResolver,
@@ -270,7 +275,13 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
 
   const layerBaseSecretRequests = SecretRequests.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerSecretStore, layerThreadManagement, layerSecretResolver, layerNode),
+      Layer.mergeAll(
+        layerSecretStore,
+        layerThreadManagement,
+        layerSecretResolver,
+        layerSecretKeeper,
+        layerNode,
+      ),
     ),
   );
   const layerSecretRequests =

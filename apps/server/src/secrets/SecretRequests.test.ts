@@ -15,6 +15,7 @@ import {
   RunAttemptId,
   RunId,
   type OrchestrationV2ServerCommand,
+  type SecretRequestKeep,
   SecretProviderId,
   SecretProviderKind,
   SecretRef,
@@ -23,6 +24,11 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
+import type * as SecretKeeper from "@t3tools/secret-provider-core/server/SecretKeeper";
+import {
+  fakeKeeperLayer,
+  fakeKeepingBackend,
+} from "@t3tools/secret-provider-core/server/SecretKeeper.testkit";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
 import * as DateTime from "effect/DateTime";
@@ -137,6 +143,8 @@ const withService = <A, E>(
     /** The first record command signals this, then never finishes, like a server killed mid-answer. */
     readonly hungRecord?: Deferred.Deferred<void>;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
+    readonly keeper?: Layer.Layer<SecretKeeper.SecretKeeper>;
+    readonly keep?: SecretRequestKeep;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -211,6 +219,7 @@ const withService = <A, E>(
       NodeCrypto.layer,
       NodeServices.layer,
       options.resolver ?? fakeVault().layer,
+      options.keeper ?? fakeKeeperLayer(fakeKeepingBackend(), {}),
       layerSecretStore,
       layerCore,
       layerProjection,
@@ -405,6 +414,7 @@ const withService = <A, E>(
           url: "https://github.com/settings/tokens",
           ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
           ...(options.fields === undefined ? {} : { fields: options.fields }),
+          ...(options.keep === undefined ? {} : { keep: options.keep }),
           secretStatus: "pending",
         },
       });
@@ -868,3 +878,259 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+const keep = { name: "EXAMPLE_KEY", service: "example-api", account: "main" } as const;
+const KEPT_MARKER = "sk-kept-marker-41c9";
+
+it.effect("a kept key stays with its provider, and later cards in the project reuse it", () => {
+  const backend = fakeKeepingBackend();
+  const keeper = fakeKeeperLayer(backend);
+  return Effect.gen(function* () {
+    yield* withService(
+      ({ service, storedValues, dispatched }) =>
+        Effect.gen(function* () {
+          assert.deepEqual(yield* service.askKept({ threadId, turnItemId, projectId, keep }), {
+            ask: true,
+          });
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "keep", name: "EXAMPLE_KEY", secret: KEPT_MARKER },
+          });
+          assert.include(firstSecretRecord(dispatched), { secretStatus: "saved" });
+          assert.deepEqual(firstSecretRecord(dispatched).kept, keep);
+          assert.notInclude(JSON.stringify(dispatched), KEPT_MARKER);
+          assert.deepEqual(yield* storedValues, []);
+          assert.isTrue(Option.isNone(yield* service.savedRef({ threadId, turnItemId })));
+          const again = yield* service
+            .answer({ threadId, turnItemId, answer: { type: "decline" } })
+            .pipe(Effect.flip);
+          assert.equal(again.reason, "already_answered");
+        }),
+      { keeper, keep },
+    );
+    // A later thread, on a server started again, over the same provider.
+    const later = ThreadId.make("thread-later");
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          let card = 0;
+          const ask = (input: {
+            readonly projectId: ProjectId;
+            readonly keep: SecretRequestKeep;
+          }) =>
+            service.askKept({
+              threadId: later,
+              turnItemId: `turn-item:later-${(card += 1)}`,
+              ...input,
+            });
+          assert.deepEqual(yield* ask({ projectId, keep }), { reused: keep });
+          assert.deepEqual(yield* ask({ projectId: ProjectId.make("project-other"), keep }), {
+            ask: true,
+          });
+          assert.deepEqual(yield* ask({ projectId, keep: { ...keep, account: "other" } }), {
+            ask: true,
+          });
+          assert.deepEqual(yield* ask({ projectId, keep: { service: keep.service } }), {
+            ask: true,
+          });
+        }),
+      { keeper: fakeKeeperLayer(backend), keep, threadId: later },
+    );
+  });
+});
+
+it.effect("keep cards take only keep answers, and plain cards never keep", () =>
+  Effect.gen(function* () {
+    yield* withService(
+      ({ service, storedValues }) =>
+        Effect.gen(function* () {
+          const typed = yield* service
+            .answer({ threadId, turnItemId, answer: { type: "save", secret: KEPT_MARKER } })
+            .pipe(Effect.flip);
+          assert.equal(typed.reason, "fields_mismatch");
+          assert.deepEqual(yield* storedValues, []);
+        }),
+      { keeper: fakeKeeperLayer(fakeKeepingBackend()), keep },
+    );
+    yield* withService(({ service }) =>
+      Effect.gen(function* () {
+        const kept = yield* service
+          .answer({ threadId, turnItemId, answer: { type: "pick", name: "EXAMPLE_KEY" } })
+          .pipe(Effect.flip);
+        assert.equal(kept.reason, "not_a_keep_request");
+        const found = yield* service
+          .findKept({ threadId, turnItemId, query: "key" })
+          .pipe(Effect.flip);
+        assert.equal(found.reason, "not_a_keep_request");
+      }),
+    );
+  }),
+);
+
+it.effect("with no provider that keeps keys, a keep request is refused before any card", () =>
+  withService(({ service }) =>
+    Effect.gen(function* () {
+      const refused = yield* service
+        .askKept({ threadId, turnItemId, projectId, keep })
+        .pipe(Effect.flip);
+      assert.equal(refused.reason, "keep_unsupported");
+    }),
+  ),
+);
+
+it.effect("a found key is picked from the card; find ends when the card does", () => {
+  const backend = fakeKeepingBackend();
+  backend.saveFindable("EXAMPLE_KEY", KEPT_MARKER);
+  return withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.askKept({ threadId, turnItemId, projectId, keep });
+        assert.deepEqual(yield* service.findKept({ threadId, turnItemId, query: "example" }), [
+          "EXAMPLE_KEY",
+        ]);
+        yield* service.answer({
+          threadId,
+          turnItemId,
+          answer: { type: "pick", name: "EXAMPLE_KEY" },
+        });
+        assert.deepEqual(firstSecretRecord(dispatched).kept, keep);
+        const closed = yield* service
+          .findKept({ threadId, turnItemId, query: "example" })
+          .pipe(Effect.flip);
+        assert.equal(closed.reason, "already_answered");
+      }),
+    { keeper: fakeKeeperLayer(backend), keep },
+  );
+});
+
+it.effect("declining a keep card ends the provider's request and keeps nothing", () => {
+  const backend = fakeKeepingBackend();
+  return withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.askKept({ threadId, turnItemId, projectId, keep });
+        yield* service.answer({ threadId, turnItemId, answer: { type: "decline" } });
+        assert.include(firstSecretRecord(dispatched), { secretStatus: "declined" });
+        assert.notProperty(firstSecretRecord(dispatched), "kept");
+        assert.include(backend.calls, "close");
+        assert.equal(backend.secrets.size, 0);
+      }),
+    { keeper: fakeKeeperLayer(backend), keep },
+  );
+});
+
+it.effect("a key its service has not taken leaves the card open, and a retry saves it", () => {
+  const backend = fakeKeepingBackend();
+  backend.knobs.bindAfterPolls = -1;
+  return withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.askKept({ threadId, turnItemId, projectId, keep });
+        const answer = service.answer({
+          threadId,
+          turnItemId,
+          answer: { type: "keep", name: "EXAMPLE_KEY", secret: KEPT_MARKER },
+        });
+        const fulfilled = yield* Deferred.make<void>();
+        backend.knobs.onCall = (call) =>
+          call === "fulfil" ? Deferred.succeed(fulfilled, undefined) : Effect.void;
+        const waiting = yield* Effect.forkChild(Effect.flip(answer));
+        // Past the provider call, the wait for the service is all on the test clock.
+        yield* Deferred.await(fulfilled);
+        yield* TestClock.adjust("30 seconds");
+        const pending = yield* Fiber.join(waiting);
+        assert.equal(pending.reason, "consumer_pending");
+        assert.notInclude(pending.message, KEPT_MARKER);
+        assert.deepEqual(dispatched, []);
+
+        backend.knobs.bindAfterPolls = 0;
+        backend.knobs.onCall = () => Effect.void;
+        yield* answer;
+        assert.deepEqual(firstSecretRecord(dispatched).kept, keep);
+        assert.equal(backend.secrets.size, 1);
+      }),
+    { keeper: fakeKeeperLayer(backend), keep },
+  );
+});
+
+it.effect("the card records the account the service bound, not the one asked for", () => {
+  const backend = fakeKeepingBackend();
+  backend.knobs.defaultAccount = "work";
+  const unnamed = { name: "EXAMPLE_KEY", service: "example-api" } as const;
+  return Effect.gen(function* () {
+    yield* withService(
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          yield* service.askKept({ threadId, turnItemId, projectId, keep: unnamed });
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "keep", name: "EXAMPLE_KEY", secret: KEPT_MARKER },
+          });
+          assert.deepEqual(firstSecretRecord(dispatched).kept, { ...unnamed, account: "work" });
+        }),
+      { keeper: fakeKeeperLayer(backend), keep: unnamed },
+    );
+    backend.knobs.defaultAccount = "personal";
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          assert.deepEqual(
+            yield* service.askKept({
+              threadId,
+              turnItemId: TurnItemId.make("turn-item:secret-request:later"),
+              projectId,
+              keep: unnamed,
+            }),
+            { reused: { ...unnamed, account: "work" } },
+          );
+        }),
+      { keeper: fakeKeeperLayer(backend), keep: unnamed },
+    );
+  });
+});
+
+it.effect("a typed key is never sent to a provider other than the one its card opened with", () => {
+  const backend = fakeKeepingBackend();
+  const replacement = fakeKeepingBackend();
+  const directory = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* fs.makeTempDirectoryScoped({ prefix: "secret-store-keeper-" });
+  });
+  return Effect.gen(function* () {
+    const secretsDir = yield* directory;
+    yield* withService(
+      ({ service }) => service.askKept({ threadId, turnItemId, projectId, keep }),
+      { keeper: fakeKeeperLayer(backend), keep, directory: secretsDir },
+    );
+    // Settings now name another keeper; the server restarts over the same secret store.
+    yield* withService(
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          const moved = yield* service
+            .answer({
+              threadId,
+              turnItemId,
+              answer: { type: "keep", name: "EXAMPLE_KEY", secret: KEPT_MARKER },
+            })
+            .pipe(Effect.flip);
+          assert.equal(moved.reason, "keeper_changed");
+          assert.deepEqual(dispatched, []);
+        }),
+      {
+        keeper: fakeKeeperLayer(replacement, {
+          [SecretProviderId.make("keeper-new")]: {
+            kind: SecretProviderKind.make("fake_keeper"),
+            label: "New",
+            config: {},
+          },
+        }),
+        keep,
+        directory: secretsDir,
+      },
+    );
+    assert.deepEqual(replacement.calls, []);
+    assert.isFalse(backend.calls.includes("fulfil"));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+});

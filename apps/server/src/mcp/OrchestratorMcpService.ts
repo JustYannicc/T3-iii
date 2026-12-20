@@ -30,6 +30,7 @@ import {
   type OrchestratorMcpDeleteScheduledTaskInput,
   type OrchestratorMcpRequestSecretInput,
   type OrchestratorMcpRequestSecretResult,
+  type SecretRequestKept,
   type OrchestratorMcpDeleteScheduledTaskResult,
   type OrchestratorMcpListScheduledTasksResult,
   type OrchestratorMcpScheduledTask,
@@ -2981,6 +2982,15 @@ const make = Effect.gen(function* () {
           '`fields` values are saved as files. Leave out `value` and `delivery: "secretRef"`.',
         );
       }
+      if (
+        input.keep !== undefined &&
+        (input.fields !== undefined || input.value !== undefined || input.delivery !== undefined)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "`keep` hands the key to the service and never to you. Leave out `fields`, `value` and `delivery`.",
+        );
+      }
       const delivery = input.fields === undefined ? input.delivery : "file";
       // A secret the user already pasted needs no card: it goes straight to a file.
       if (input.value !== undefined) {
@@ -3008,6 +3018,27 @@ const make = Effect.gen(function* () {
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
+      const { keep } = input;
+      const keptResult = (kept: SecretRequestKept) => ({ status: "saved" as const, kept });
+      if (keep !== undefined) {
+        const asked = yield* secretRequests
+          .askKept({ threadId, turnItemId, projectId: parent.thread.projectId, keep })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                error.reason === "keep_unsupported" ? "invalid_request" : "orchestration_error",
+                error.reason === "keep_unsupported"
+                  ? "Keeping keys is unavailable: no secret provider here keeps keys for a service, so nothing was asked or saved."
+                  : error.message,
+              ),
+            ),
+          );
+        if ("reused" in asked) {
+          yield* Effect.annotateCurrentSpan({ "secret_request.status": "reused" });
+          yield* Metrics.increment(Metrics.secretRequestsTotal, { status: "reused" });
+          return keptResult(asked.reused);
+        }
+      }
       const record = (secretStatus: "pending" | "cancelled") =>
         threadManagement
           .dispatch({
@@ -3027,6 +3058,7 @@ const make = Effect.gen(function* () {
             ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
             ...(delivery === "file" ? { delivery: "file" as const } : {}),
             ...(input.fields === undefined ? {} : { fields: input.fields }),
+            ...(keep === undefined ? {} : { keep }),
             secretStatus,
           })
           .pipe(
@@ -3043,6 +3075,9 @@ const make = Effect.gen(function* () {
       const closeCard = record("cancelled").pipe(
         Effect.catch((error) =>
           Effect.logWarning("Could not close a secret request card", { error: error.message }),
+        ),
+        Effect.andThen(
+          keep === undefined ? Effect.void : secretRequests.closeKept({ threadId, turnItemId }),
         ),
       );
 
@@ -3132,7 +3167,31 @@ const make = Effect.gen(function* () {
             );
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
+      if (keep !== undefined && status !== "saved" && status !== "declined") {
+        yield* secretRequests.closeKept({ threadId, turnItemId });
+      }
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
+      if (keep !== undefined) {
+        const kept = yield* threadManagement
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemTypes: ["secret_request"],
+            messageRoles: [],
+          })
+          .pipe(
+            Effect.map((records) => {
+              const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
+              return item?.type === "secret_request" ? item.kept : undefined;
+            }),
+            Effect.orElseSucceed(() => undefined),
+          );
+        if (kept === undefined) {
+          return yield* failure(
+            "orchestration_error",
+            "The user kept the key, but where it is used could not be read. Ask again with a new clientRequestId.",
+          );
+        }
+        return keptResult(kept);
+      }
       if (delivery === "file") {
         const saved = yield* secretRequests
           .saveToFile({ threadId, turnItemId })

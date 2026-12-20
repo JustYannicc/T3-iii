@@ -63,6 +63,7 @@ import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
+import * as SecretKeeper from "../src/secrets/SecretKeeper.ts";
 import * as SecretResolver from "../src/secrets/SecretResolver.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
@@ -111,6 +112,7 @@ const layerFoundation = Layer.mergeAll(
   ThreadSearch.layer,
   ThreadImportService.layer,
   SecretResolver.layer,
+  SecretKeeper.layer,
   Scheduler.layer,
 );
 

@@ -9,7 +9,9 @@ import {
   type ExecutionEnvironmentDescriptor,
   GitCommandError,
   isLiveSubagentShell,
+  KeptSecretName,
   MessageId,
+  type OrchestrationV2TurnItem,
   type ModelSelection,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -94,6 +96,7 @@ import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMoc
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -403,6 +406,9 @@ interface McpServiceOverrides {
   readonly wrapProjects?: (
     real: ProjectService.ProjectService["Service"],
   ) => ProjectService.ProjectService["Service"];
+  readonly wrapSecretRequests?: (
+    real: SecretRequests.SecretRequests["Service"],
+  ) => SecretRequests.SecretRequests["Service"];
   readonly wrapScheduledTasks?: (
     real: ScheduledTaskService.ScheduledTaskService["Service"],
   ) => ScheduledTaskService.ScheduledTaskService["Service"];
@@ -475,6 +481,17 @@ const layerOrchestratorMcp = (
         Layer.effect(
           ProjectService.ProjectService,
           Effect.map(ProjectService.ProjectService, wrap),
+        ),
+      ),
+    );
+  }
+  if (overrides.wrapSecretRequests !== undefined) {
+    const wrap = overrides.wrapSecretRequests;
+    layer = layer.pipe(
+      Layer.provide(
+        Layer.effect(
+          SecretRequests.SecretRequests,
+          Effect.map(SecretRequests.SecretRequests, wrap),
         ),
       ),
     );
@@ -2017,6 +2034,148 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         ),
       );
     }),
+  );
+
+  const keep = { name: "EXAMPLE_KEY", service: "example-api", account: "main" } as const;
+  const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+  const kept = { status: "saved", kept: keep } as const;
+
+  it.effect("a key the provider already lends for this purpose comes back with no card", () =>
+    Effect.gen(function* () {
+      const asked = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapSecretRequests: (real) => ({
+              ...real,
+              askKept: (input) =>
+                Ref.update(asked, (all) => [
+                  ...all,
+                  { projectId: input.projectId, keep: input.keep },
+                ]).pipe(Effect.as({ reused: { ...keep, name: KeptSecretName.make(keep.name) } })),
+            }),
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
+                dispatch: () => Effect.die("A reused key opens no card"),
+              }),
+          }),
+        ),
+      );
+      assert.deepEqual(
+        yield* service.requestSecret(scope, { label: "Example key", reason: "For it.", keep }),
+        kept,
+      );
+      assert.deepEqual(yield* Ref.get(asked), [{ projectId, keep }]);
+    }),
+  );
+
+  it.effect(
+    "a kept key comes back by name once the card saves it, and closes when it does not",
+    () =>
+      Effect.gen(function* () {
+        const closed = yield* Ref.make(0);
+        const saved = yield* Ref.make<OrchestrationV2TurnItem | undefined>(undefined);
+        const ask = (timeoutMs?: number) =>
+          Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            return yield* service.requestSecret(scope, {
+              label: "Example key",
+              reason: "For it.",
+              keep,
+              ...(timeoutMs === undefined ? {} : { timeoutMs, clientRequestId: "late" }),
+            });
+          });
+        const layer = (saveOnCard: boolean) =>
+          layerOrchestratorMcp({
+            wrapSecretRequests: (real) => ({
+              ...real,
+              askKept: () => Effect.succeed({ ask: true as const }),
+              closeKept: () => Ref.update(closed, (count) => count + 1),
+            }),
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: () =>
+                  Ref.get(saved).pipe(
+                    Effect.map((item) => ({
+                      ...parentProjection([]),
+                      turnItems: item === undefined ? [] : [item],
+                    })),
+                  ),
+                dispatch: (command) => {
+                  if (command.type !== "secret_request.record") {
+                    return Effect.die("Unexpected command");
+                  }
+                  assert.deepEqual(command.keep, keep);
+                  const answered: OrchestrationV2TurnItem = {
+                    id: command.turnItemId,
+                    threadId: command.threadId,
+                    runId: command.runId,
+                    nodeId: command.nodeId,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 1,
+                    type: "secret_request",
+                    status: "completed",
+                    title: null,
+                    label: command.label,
+                    reason: command.reason,
+                    keep,
+                    kept: { ...keep, name: KeptSecretName.make(keep.name) },
+                    secretStatus: "saved",
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  };
+                  return (
+                    saveOnCard && command.secretStatus === "pending"
+                      ? Ref.set(saved, answered)
+                      : Effect.void
+                  ).pipe(Effect.as(emptyDispatchResult));
+                },
+              }),
+          });
+        assert.deepEqual(yield* ask().pipe(Effect.provide(layer(true))), kept);
+        assert.equal(yield* Ref.get(closed), 0);
+        yield* Ref.set(saved, undefined);
+        const late = yield* ask(1_000).pipe(Effect.provide(layer(false)), Effect.forkChild);
+        yield* TestClock.adjust(Duration.seconds(1));
+        assert.include(yield* Fiber.join(late), { status: "timed_out" });
+        assert.isAtLeast(yield* Ref.get(closed), 1);
+      }),
+  );
+
+  it.effect("keep is refused with a pasted value, a file, or no provider that keeps keys", () =>
+    Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const base = { label: "Example key", reason: "For it.", keep };
+      for (const input of [
+        { ...base, value: "sk-pasted" },
+        { ...base, delivery: "file" as const },
+        { ...base, fields: [{ name: "key", label: "Key" }] },
+      ]) {
+        const error = yield* service.requestSecret(scope, input).pipe(Effect.flip);
+        assert.include(error.message, "`keep`");
+      }
+      const unsupported = yield* service.requestSecret(scope, base).pipe(Effect.flip);
+      assert.include(unsupported.message, "Keeping keys is unavailable");
+      assert.notInclude(unsupported.message, "without");
+    }).pipe(
+      Effect.provide(
+        layerOrchestratorMcp({
+          wrapThreads: (real) =>
+            ThreadManagementService.ThreadManagementService.of({
+              ...real,
+              getThreadRecords: () => Effect.succeed(parentProjection([])),
+              dispatch: () => Effect.die("A refused keep opens no card"),
+            }),
+        }),
+      ),
+    ),
   );
 
   // Command receipts dedupe by commandId, so a later run reusing the identity gets no card.

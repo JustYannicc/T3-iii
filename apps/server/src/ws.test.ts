@@ -121,6 +121,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as SecretKeeper from "./secrets/SecretKeeper.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
@@ -480,6 +481,7 @@ const makeLayerConfigSources = () => {
   ).pipe(Layer.provideMerge(base));
   return Layer.mergeAll(
     SecretResolver.layer,
+    SecretKeeper.layer,
     EnvironmentAuth.layer,
     overrideService(ExternalLauncher.ExternalLauncher, {
       resolveAvailableEditors: () => Effect.succeed([]),
