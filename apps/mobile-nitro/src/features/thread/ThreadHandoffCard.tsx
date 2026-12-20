@@ -16,18 +16,11 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
-import {
-  threadHandoffEnvironment,
-  useCanMoveThreads,
-  useConnectLinkedEnvironment,
-} from "../../state/peerLinks.ts";
+import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
-
-/** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
-const followTried = new Set<string>();
 
 function AdoptMovedThread(props: {
   readonly thread: EnvironmentThreadShell;
@@ -110,37 +103,25 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
   const movedId = moved?.handoffId;
   const connectedThere =
     moved !== null && presentations.get(moved.environmentId)?.connection.phase === "connected";
-  const connection = useConnectLinkedEnvironment({
-    viaEnvironmentId: thread.environmentId,
-    environmentId: moved?.environmentId ?? thread.environmentId,
-    threadId: moved?.threadId ?? thread.id,
-    label: moved?.label ?? "",
-    title: thread.title,
-  });
 
-  const latestRef = useRef({ moved, navigation, connection, title: thread.title });
+  const latestRef = useRef({ moved, navigation, title: thread.title });
   useEffect(() => {
-    latestRef.current = { moved, navigation, connection, title: thread.title };
-  }, [moved, navigation, connection, thread.title]);
+    latestRef.current = { moved, navigation, title: thread.title };
+  }, [moved, navigation, thread.title]);
 
-  // A departed thread follows to the destination machine once focused, pairing first if needed,
-  // unless the user switched that machine off; then this copy stays.
+  // A departed thread follows to the destination machine once focused, if this app is connected
+  // there (it controls one host and never pairs another), unless the user switched it off.
   const turnedOff = moved !== null && environmentTurnedOff(catalog, moved.environmentId);
   useEffect(() => {
     const current = latestRef.current.moved;
     if (movedId === undefined || current === null || !screenFocused || turnedOff) return;
-    if (connectedThere) {
-      latestRef.current.navigation.replace("Thread", {
-        environmentId: current.environmentId,
-        threadId: current.threadId,
-        title: latestRef.current.title,
-        subtitle: "",
-      });
-      return;
-    }
-    if (followTried.has(current.environmentId)) return;
-    followTried.add(current.environmentId);
-    void latestRef.current.connection.connect();
+    if (!connectedThere) return;
+    latestRef.current.navigation.replace("Thread", {
+      environmentId: current.environmentId,
+      threadId: current.threadId,
+      title: latestRef.current.title,
+      subtitle: "",
+    });
   }, [movedId, connectedThere, screenFocused, turnedOff]);
 
   if (handoff === null && threadAwaitsAdoption(thread)) {
@@ -197,9 +178,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
       : handoff.state === "departing"
         ? m(msg`Moving to ${{ machine }}…`)
         : handoff.state === "departed"
-          ? connection.state.phase === "connecting"
-            ? m(msg`Connecting to ${{ machine }}…`)
-            : m(msg`This thread continues on ${{ machine }}`)
+          ? m(msg`This thread continues on ${{ machine }}`)
           : m(msg`Could not move to ${{ machine }}`);
   const detail =
     handoff.state === "pending"

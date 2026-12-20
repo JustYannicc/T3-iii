@@ -2234,6 +2234,15 @@
   "f7d8ba2f9ab16c15": "Copiar informe",
   "3ec5fb24a1d31358": "Borrar",
   "2175b734b4bd7172": "Informe",
+  "a49efa2cc9d508cd": "¿Reemplazar el host actual?",
+  "ca8ef096abf936c5": ["¿Reemplazar ", ["name"], "?"],
+  "4ac2a4364299c773": "Este dispositivo controla un host. Al vincular este, lo reemplaza. Su vinculación guardada permanece en este dispositivo hasta que la olvides.",
+  "348783986a5ff58e": [
+    "Este dispositivo controla un host. Al vincular este, se deja de usar ",
+    ["name"],
+    ". Su vinculación guardada permanece en este dispositivo hasta que la olvides."
+  ],
+  "0868cdd440ac3166": "Reemplazar host",
   "8250168b4848d840": "Se necesita acceso a la cámara",
   "48a6fa34da982072": "Permite el acceso al micrófono en Ajustes para grabar videos con sonido.",
   "9d66c6d090b00f0d": "Se denegó el acceso a la cámara para esta app. Abre Ajustes para activarlo.",
@@ -2644,6 +2653,11 @@
   "51a4f2af5676c203": ["Iniciar sesión con ", ["method"]],
   "dee7577532a78229": "Cambiar de cuenta",
   "d2c60c72dce56502": "Iniciar sesión",
+  "853a79de0610ae31": "Usar este host",
+  "a28125164cb1bd56": ["Usar en lugar de ", ["name"]],
+  "fe2704928c9f0189": "Olvidar",
+  "12123e061e170ee4": "Hosts guardados",
+  "c898367838de7fb3": "Este dispositivo controla un host. Estos hosts guardados siguen desactivados hasta que elijas uno.",
   "e0aa6fd386bfdbbc": "Un hilo nuevo en cada ejecución",
   "8ff45796457632f4": ["Hilo ", ["id"]],
   "5d6900d755d9f5f0": "Abre primero un formulario de tarea programada.",
@@ -3791,7 +3805,6 @@
   "a7035bda0397843c": "No se pudo cancelar el traslado",
   "25acf871e04fd9e1": ["Se moverá a ", ["machine"], " cuando termine este turno"],
   "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],
-  "85c008045c774474": ["Conectando con ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Este hilo continúa en ", ["machine"]],
   "8b89c0dbe806dc05": ["No se pudo mover a ", ["machine"]],
   "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
@@ -11326,58 +11339,6 @@
   "5aecefdf7630f733": "Toca para escanear",
   "230a7de3117292db": "O usa el relay gestionado",
   "5883004554464d02": "Cerrar entornos",
-  "83a931e05f64c696": ["Vincular varias máquinas a ", ["environment"], "…"],
-  "613383a88d730855": "Vincular varios entornos",
-  "9a39c49efb0558f8": [
-    "No se pudo comprobar qué máquinas ya están vinculadas, así que no se puede elegir ninguna: ",
-    ["error"]
-  ],
-  "ca4c9a2f87404e30": "Máquinas",
-  "84612fadbee54841": "Vinculada",
-  "dbc792cc6573e39b": [
-    [
-      "linked",
-      "plural",
-      {
-        "one": ["Se vinculó ", 0, " máquina."],
-        "other": ["Se vincularon ", 0, " máquinas."]
-      }
-    ]
-  ],
-  "63f700e941af192e": [
-    "Se vincularon ",
-    ["linked"],
-    " de ",
-    ["total"],
-    ". Las que fallaron siguen seleccionadas para que puedas reintentarlas."
-  ],
-  "d0b7b6ce548dcd16": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Vincular ", 0, " máquina"],
-        "other": ["Vincular ", 0, " máquinas"]
-      }
-    ]
-  ],
-  "b550d04490078bda": "Así los agentes de aquí podrán iniciar hilos en cada máquina que elijas, enviarles mensajes y esperarlos. Cada vínculo aparece en Clientes autorizados, en Compartir y acceso de esa máquina, donde se puede revocar.",
-  "c2553b323479499a": "Esta app no conoce otras máquinas. Añádelas primero en Entornos.",
-  "03860d65c4052ab5": "Comprobando qué máquinas ya están vinculadas…",
-  "78258a630e2c20fe": ["Vinculado desde ", ["environment"]],
-  "795a90347cecb382": "Caducado. Vuelve a vincularlo con un código de emparejamiento nuevo.",
-  "5b60debdda719afc": "No responde en este momento.",
-  "03620c7b7897054d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Caduca en ", ["count"], " día"],
-        "other": ["Caduca en ", ["count"], " días"]
-      }
-    ]
-  ],
-  "b76bd86598f18228": "Accesible",
   "4c6b2d924da2c94d": "Aún no hay entornos conectados.",
   "28494052dfb4647a": [
     "Toca ",
@@ -12649,10 +12610,8 @@
   ],
   "5d3da5cb08b16c80": ["No se pudo cargar la salida: ", ["error"]],
   "e9f53146af220eef": "Conectar para interactuar",
-  "46825d7858411a48": ["No se puede acceder a ", ["label"], " desde este dispositivo"],
   "0014ce0aaf1bd68a": "Solo lectura",
   "048b8a737af895ac": "Aún no hay nada en este hilo.",
-  "d148218513d9950a": "Únete a una red en la que esté, como su red de Tailscale, y vuelve a intentarlo. Puedes seguir leyendo aquí.",
   "182f9f0359f6e72d": [["denial"], " Cambia el modo de este hilo para continuar."],
   "15fbf832826c8bb5": ["Cambiar a ", ["mode"]],
   "191fbce0f977ee6b": "App",
@@ -14196,6 +14155,7 @@
   "392aee0f679754d8": "Cerraste sesión en T3 Connect durante el emparejamiento.",
   "7277ba8fdbec9bf4": "emparejado directamente",
   "e5b172ccc7d67441": "Emparejado directamente",
+  "d141230457f6f2ea": "Vuelve a vincular para usar este host",
   "58e50732a57c3e94": "Se elimina cuando cierras sesión en T3 Connect o cambias de cuenta.",
   "5a6ecd53c23f1ef1": [["address"], " · emparejado directamente"],
   "d26940b4c84bc412": "No se pudo emparejar directamente",

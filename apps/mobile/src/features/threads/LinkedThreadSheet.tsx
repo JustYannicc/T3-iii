@@ -47,7 +47,6 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
-import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 function ActivityRow(props: {
   readonly activity: ThreadFeedActivity;
@@ -406,30 +405,18 @@ export function LinkedThreadView(props: {
   );
   const working = projection !== null && isLinkedThreadWorking(projection);
   const connection = useConnectLinkedEnvironment(target);
-  const connectState = connection.state;
-  const openThread = useOpenLinkedThread();
-  const shown = useRef(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records unmount, so a connect that resolves after the view is gone navigates nowhere
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels a pending auto-load frame when the view unmounts
   useEffect(() => {
-    shown.current = true;
     return () => {
-      shown.current = false;
       if (autoLoadSettleFrameRef.current !== null) {
         cancelAnimationFrame(autoLoadSettleFrameRef.current);
         autoLoadSettleFrameRef.current = null;
       }
     };
   }, []);
-  const connect = async () => {
-    const outcome = await connection.connect();
-    if (outcome.type === "unreachable" || !shown.current) return;
-    // The read-only view gives way either way: the thread opens where the app is now connected,
-    // or the add-environment screen takes its place. In the inspector the thread replaces it there.
-    if (outcome.type === "connected") {
-      if (!inInspector) navigation.goBack();
-      openThread({ environmentId: target.environmentId, threadId: target.threadId });
-      return;
-    }
+  const connect = () => {
+    connection.connect();
+    // The add-environment screen takes the read-only view's place; in the inspector it opens on top.
     if (inInspector) navigation.navigate("ConnectionsNew", { linked: target.environmentId });
     else {
       navigation.dispatch(StackActions.replace("ConnectionsNew", { linked: target.environmentId }));
@@ -596,39 +583,7 @@ export function LinkedThreadView(props: {
             label={label}
             via={via}
             working={working}
-            action={
-              <Button
-                tone="secondary"
-                label={gt`Connect to interact`}
-                loading={connectState.phase === "connecting"}
-                onPress={() => void connect()}
-              />
-            }
-            notice={
-              connectState.phase === "connecting" ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  className="px-2 text-xs text-foreground-muted"
-                >
-                  {gt`Connecting to ${{ environment: label }}...`}
-                </Text>
-              ) : connectState.phase === "unreachable" ? (
-                <View
-                  accessibilityLiveRegion="polite"
-                  className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
-                >
-                  <Text className="font-t3-medium text-sm text-danger-foreground">
-                    {gt`${{ label: connectState.label }} is not reachable from this device`}
-                  </Text>
-                  <Text className="text-sm text-danger-foreground">
-                    <T>
-                      Join a network it is on, such as its Tailscale network, and try again. You can
-                      keep reading here.
-                    </T>
-                  </Text>
-                </View>
-              ) : null
-            }
+            action={<Button tone="secondary" label={gt`Connect to interact`} onPress={connect} />}
           />
         </View>
       </ScreenContent>

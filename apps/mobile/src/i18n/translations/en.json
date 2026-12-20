@@ -2216,6 +2216,15 @@
   "f7d8ba2f9ab16c15": "Copy report",
   "3ec5fb24a1d31358": "Clear",
   "2175b734b4bd7172": "Report",
+  "a49efa2cc9d508cd": "Replace the current host?",
+  "ca8ef096abf936c5": ["Replace ", ["name"], "?"],
+  "4ac2a4364299c773": "This device controls one host. Pairing this one replaces it. Its saved pairing stays on this device until you forget it.",
+  "348783986a5ff58e": [
+    "This device controls one host. Pairing this one stops using ",
+    ["name"],
+    ". Its saved pairing stays on this device until you forget it."
+  ],
+  "0868cdd440ac3166": "Replace host",
   "8250168b4848d840": "Camera access needed",
   "48a6fa34da982072": "Allow microphone access in Settings to record video with sound.",
   "9d66c6d090b00f0d": "Camera access was denied for this app. Open Settings to enable it.",
@@ -2605,6 +2614,11 @@
   "51a4f2af5676c203": ["Sign in with ", ["method"]],
   "dee7577532a78229": "Change account",
   "d2c60c72dce56502": "Sign in",
+  "853a79de0610ae31": "Use this host",
+  "a28125164cb1bd56": ["Use instead of ", ["name"]],
+  "fe2704928c9f0189": "Forget",
+  "12123e061e170ee4": "Saved hosts",
+  "c898367838de7fb3": "This device controls one host. These saved hosts stay off until you choose one.",
   "e0aa6fd386bfdbbc": "New thread each run",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3729,7 +3743,6 @@
   "a7035bda0397843c": "Could not cancel the move",
   "25acf871e04fd9e1": ["Moving to ", ["machine"], " when this turn ends"],
   "9fc74d4e879282e0": ["Moving to ", ["machine"], "…"],
-  "85c008045c774474": ["Connecting to ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["This thread continues on ", ["machine"]],
   "8b89c0dbe806dc05": ["Could not move to ", ["machine"]],
   "baf64071cc2e04c5": "Sending a message keeps it here instead.",
@@ -11119,58 +11132,6 @@
   "5aecefdf7630f733": "Tap to scan",
   "230a7de3117292db": "Or use the managed relay",
   "5883004554464d02": "Close environments",
-  "83a931e05f64c696": ["Link several machines to ", ["environment"], "…"],
-  "613383a88d730855": "Link several environments",
-  "9a39c49efb0558f8": [
-    "Could not check which machines are already linked, so none can be picked: ",
-    ["error"]
-  ],
-  "ca4c9a2f87404e30": "Machines",
-  "84612fadbee54841": "Linked",
-  "dbc792cc6573e39b": [
-    [
-      "linked",
-      "plural",
-      {
-        "one": ["Linked ", 0, " machine."],
-        "other": ["Linked ", 0, " machines."]
-      }
-    ]
-  ],
-  "63f700e941af192e": [
-    "Linked ",
-    ["linked"],
-    " of ",
-    ["total"],
-    ". The ones that failed stay selected, so you can try them again."
-  ],
-  "d0b7b6ce548dcd16": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Link ", 0, " machine"],
-        "other": ["Link ", 0, " machines"]
-      }
-    ]
-  ],
-  "b550d04490078bda": "Agents here can then launch, message and wait on threads on each machine you pick. Each appears under Authorized clients in that machine's Sharing & access, where it can be revoked.",
-  "c2553b323479499a": "This app knows no other machines. Add them under Environments first.",
-  "03860d65c4052ab5": "Checking which machines are already linked…",
-  "78258a630e2c20fe": ["Linked from ", ["environment"]],
-  "795a90347cecb382": "Expired. Link it again with a new pairing code.",
-  "5b60debdda719afc": "Not answering right now.",
-  "03620c7b7897054d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Expires in ", ["count"], " day"],
-        "other": ["Expires in ", ["count"], " days"]
-      }
-    ]
-  ],
-  "b76bd86598f18228": "Reachable",
   "4c6b2d924da2c94d": "No environments connected yet.",
   "28494052dfb4647a": [
     "Tap ",
@@ -12438,10 +12399,8 @@
   ],
   "5d3da5cb08b16c80": ["Couldn't load output: ", ["error"]],
   "e9f53146af220eef": "Connect to interact",
-  "46825d7858411a48": [["label"], " is not reachable from this device"],
   "0014ce0aaf1bd68a": "Read-only",
   "048b8a737af895ac": "Nothing in this thread yet.",
-  "d148218513d9950a": "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
   "182f9f0359f6e72d": [["denial"], " Switch this thread's mode to continue."],
   "15fbf832826c8bb5": ["Switch to ", ["mode"]],
   "191fbce0f977ee6b": "App",
@@ -13963,6 +13922,7 @@
   "392aee0f679754d8": "You signed out of T3 Connect while pairing.",
   "7277ba8fdbec9bf4": "paired directly",
   "e5b172ccc7d67441": "Paired directly",
+  "d141230457f6f2ea": "Pair again to use this host",
   "58e50732a57c3e94": "Removed when you sign out of T3 Connect or switch accounts.",
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",

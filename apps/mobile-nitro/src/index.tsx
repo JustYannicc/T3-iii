@@ -10,6 +10,7 @@ import {
 } from "react";
 import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
 
+import { T3_CONNECT_ENABLED } from "./cloud/config.ts";
 import {
   markPerf,
   markStartupPhase,
@@ -88,7 +89,8 @@ const appLoad = import("./platform/intlPolyfills.ts")
     ]): Promise<AppLoad> => {
       const prewarmStops: Array<() => void> = [];
       const prewarmedShells = new Set<string>();
-      let cloudStarted = false;
+      // Without T3 Connect there is no Clerk session to start.
+      let cloudStarted = !T3_CONNECT_ENABLED;
       let cloudFallbackTimer: ReturnType<typeof setTimeout> | undefined;
       let stopLiveListener: (() => void) | undefined;
 
@@ -123,7 +125,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
           (catalog) => {
             const entries = [...catalog.entries.values()];
             // Before Clerk loads, so a saved relay token connects without waiting for it.
-            restoreRelaySession(entries);
+            if (T3_CONNECT_ENABLED) restoreRelaySession(entries);
             const enabled = entries.filter((entry) => entry.enabled);
             for (const entry of enabled) {
               const id = entry.target.environmentId;

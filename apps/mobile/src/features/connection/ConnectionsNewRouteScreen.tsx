@@ -30,6 +30,7 @@ import { useRemoteConnections } from "../../state/use-remote-environment-registr
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { CloudEnvironmentRows } from "./CloudEnvironmentRows";
+import { SavedHostsSection } from "./SavedHostsSection";
 import {
   autoConnectReport,
   devAutoConnectAttemptAtom,
@@ -328,6 +329,7 @@ function PairingForm({
 
           {account === "signed-in" ? <T3ConnectSection /> : null}
           {!signInFirst ? signIn : null}
+          <SavedHostsSection className="" />
         </View>
       </ScrollView>
     </SettingsScreen>

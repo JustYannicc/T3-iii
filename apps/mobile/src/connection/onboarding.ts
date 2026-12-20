@@ -10,19 +10,27 @@ import { connectionAtomRuntime } from "./runtime";
 
 const onboardingScheduler = createAtomCommandScheduler();
 
+interface ConnectPairingUrlInput {
+  readonly pairingUrl: string;
+  readonly expectedEnvironmentId?: EnvironmentId;
+  /** The user confirmed replacing the one host this device controls. */
+  readonly replaceHost?: boolean;
+}
+
 export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
   label: "mobile:connection:connect-pairing-url",
   scheduler: onboardingScheduler,
   concurrency: {
     mode: "singleFlight",
     // The same link used for another machine needs its own expected-machine check.
-    key: (input: { readonly pairingUrl: string; readonly expectedEnvironmentId?: EnvironmentId }) =>
-      JSON.stringify([input.pairingUrl, input.expectedEnvironmentId ?? null]),
+    key: (input: ConnectPairingUrlInput) =>
+      JSON.stringify([
+        input.pairingUrl,
+        input.expectedEnvironmentId ?? null,
+        input.replaceHost === true,
+      ]),
   },
-  execute: (input: {
-    readonly pairingUrl: string;
-    readonly expectedEnvironmentId?: EnvironmentId;
-  }) =>
+  execute: (input: ConnectPairingUrlInput) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
     ),
@@ -38,14 +46,6 @@ export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime
   execute: (input: { readonly environmentId: EnvironmentId; readonly httpBaseUrl: string }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.updateBearer(input)),
-    ),
-});
-
-export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
-  label: "mobile:connection:reaches-environment",
-  execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.reaches(input)),
     ),
 });
 

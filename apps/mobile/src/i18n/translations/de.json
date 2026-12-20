@@ -2202,6 +2202,15 @@
   "f7d8ba2f9ab16c15": "Bericht kopieren",
   "3ec5fb24a1d31358": "Löschen",
   "2175b734b4bd7172": "Bericht",
+  "a49efa2cc9d508cd": "Den aktuellen Host ersetzen?",
+  "ca8ef096abf936c5": [["name"], " ersetzen?"],
+  "4ac2a4364299c773": "Dieses Gerät steuert einen Host. Wenn du diesen koppelst, wird er ersetzt. Die gespeicherte Kopplung bleibt auf diesem Gerät, bis du sie vergisst.",
+  "348783986a5ff58e": [
+    "Dieses Gerät steuert einen Host. Wenn du diesen koppelst, wird ",
+    ["name"],
+    " nicht mehr verwendet. Die gespeicherte Kopplung bleibt auf diesem Gerät, bis du sie vergisst."
+  ],
+  "0868cdd440ac3166": "Host ersetzen",
   "8250168b4848d840": "Kamerazugriff erforderlich",
   "48a6fa34da982072": "Erlaube in den Einstellungen den Mikrofonzugriff, um Videos mit Ton aufzunehmen.",
   "9d66c6d090b00f0d": "Der Kamerazugriff wurde für diese App verweigert. Öffne die Einstellungen, um ihn zu aktivieren.",
@@ -2614,6 +2623,11 @@
   "51a4f2af5676c203": ["Mit ", ["method"], " anmelden"],
   "dee7577532a78229": "Konto wechseln",
   "d2c60c72dce56502": "Anmelden",
+  "853a79de0610ae31": "Diesen Host verwenden",
+  "a28125164cb1bd56": ["Statt ", ["name"], " verwenden"],
+  "fe2704928c9f0189": "Vergessen",
+  "12123e061e170ee4": "Gespeicherte Hosts",
+  "c898367838de7fb3": "Dieses Gerät steuert einen Host. Diese gespeicherten Hosts bleiben aus, bis du einen auswählst.",
   "e0aa6fd386bfdbbc": "Neuer Thread bei jeder Ausführung",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
@@ -3769,7 +3783,6 @@
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
   "25acf871e04fd9e1": ["Wird nach ", ["machine"], " verschoben, sobald diese Runde endet"],
   "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],
-  "85c008045c774474": ["Verbindung zu ", ["machine"], " wird hergestellt…"],
   "fa8c2a354a92a66a": ["Dieser Thread wird auf ", ["machine"], " fortgesetzt"],
   "8b89c0dbe806dc05": ["Verschieben nach ", ["machine"], " fehlgeschlagen"],
   "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
@@ -11356,57 +11369,6 @@
   "5aecefdf7630f733": "Zum Scannen tippen",
   "230a7de3117292db": "Oder das verwaltete Relay verwenden",
   "5883004554464d02": "Umgebungen schließen",
-  "83a931e05f64c696": ["Mehrere Rechner mit ", ["environment"], " verknüpfen…"],
-  "613383a88d730855": "Mehrere Umgebungen verknüpfen",
-  "9a39c49efb0558f8": [
-    "Es konnte nicht geprüft werden, welche Rechner bereits verknüpft sind, daher kann keiner ausgewählt werden: ",
-    ["error"]
-  ],
-  "ca4c9a2f87404e30": "Rechner",
-  "84612fadbee54841": "Verknüpft",
-  "dbc792cc6573e39b": [
-    [
-      "linked",
-      "plural",
-      {
-        "one": [0, " Rechner verknüpft."],
-        "other": [0, " Rechner verknüpft."]
-      }
-    ]
-  ],
-  "63f700e941af192e": [
-    ["linked"],
-    " von ",
-    ["total"],
-    " verknüpft. Die fehlgeschlagenen bleiben ausgewählt, damit du es erneut versuchen kannst."
-  ],
-  "d0b7b6ce548dcd16": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " Rechner verknüpfen"],
-        "other": [0, " Rechner verknüpfen"]
-      }
-    ]
-  ],
-  "b550d04490078bda": "Agenten hier können dann auf jedem ausgewählten Rechner Threads starten, ihnen Nachrichten senden und auf sie warten. Jede Verknüpfung erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ des jeweiligen Rechners und kann dort widerrufen werden.",
-  "c2553b323479499a": "Diese App kennt keine anderen Rechner. Füge sie zuerst unter „Umgebungen“ hinzu.",
-  "03860d65c4052ab5": "Es wird geprüft, welche Rechner bereits verknüpft sind…",
-  "78258a630e2c20fe": ["Verknüpft von ", ["environment"]],
-  "795a90347cecb382": "Abgelaufen. Verknüpfe es erneut mit einem neuen Kopplungscode.",
-  "5b60debdda719afc": "Antwortet gerade nicht.",
-  "03620c7b7897054d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Läuft in ", ["count"], " Tag ab"],
-        "other": ["Läuft in ", ["count"], " Tagen ab"]
-      }
-    ]
-  ],
-  "b76bd86598f18228": "Erreichbar",
   "4c6b2d924da2c94d": "Noch keine Umgebungen verbunden.",
   "28494052dfb4647a": [
     "Tippe auf ",
@@ -12673,10 +12635,8 @@
   ],
   "5d3da5cb08b16c80": ["Ausgabe konnte nicht geladen werden: ", ["error"]],
   "e9f53146af220eef": "Verbinden, um zu interagieren",
-  "46825d7858411a48": [["label"], " ist von diesem Gerät aus nicht erreichbar"],
   "0014ce0aaf1bd68a": "Schreibgeschützt",
   "048b8a737af895ac": "Noch nichts in diesem Thread.",
-  "d148218513d9950a": "Tritt einem Netzwerk bei, in dem es sich befindet, etwa seinem Tailscale-Netzwerk, und versuche es erneut. Du kannst hier weiterlesen.",
   "182f9f0359f6e72d": [["denial"], " Wechsle den Modus dieses Threads, um fortzufahren."],
   "15fbf832826c8bb5": ["Zu ", ["mode"], " wechseln"],
   "191fbce0f977ee6b": "App",
@@ -14233,6 +14193,7 @@
   "392aee0f679754d8": "Du hast dich während der Kopplung von T3 Connect abgemeldet.",
   "7277ba8fdbec9bf4": "direkt gekoppelt",
   "e5b172ccc7d67441": "Direkt gekoppelt",
+  "d141230457f6f2ea": "Erneut koppeln, um diesen Host zu verwenden",
   "58e50732a57c3e94": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",

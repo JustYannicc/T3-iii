@@ -5,10 +5,6 @@ import {
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import {
-  connectLinkedEnvironment,
-  type LinkedThreadTarget,
-} from "@t3tools/client-runtime/linked-thread";
-import {
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
 } from "@t3tools/client-runtime/state/peerLinks";
@@ -17,16 +13,10 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import type { AuthMcpClientAccess, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
-import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { buildPairingUrl } from "../features/settings/pairing.ts";
 import { relayEnvironmentDiscovery } from "./cloud.ts";
-import {
-  connectExpectedPairingUrl,
-  environmentPresentations,
-  reachesEnvironment,
-} from "./environments.ts";
+import { environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
@@ -73,69 +63,6 @@ export function useLinkableMachines(
     links: AsyncResult.getOrElse(links, () => null)?.links ?? [],
     connect: discovery.environments,
   });
-}
-
-export type LinkedEnvironmentConnectState =
-  | { readonly phase: "idle" | "connecting" }
-  | { readonly phase: "unreachable"; readonly label: string };
-
-/**
- * Connects this app to the environment `target` lives in. One step when the linking environment
- * can get a pairing for this app.
- */
-export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
-  const mayPair = useAtomValue(
-    peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
-  );
-  const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
-  const quiet = { reportFailure: false, reportDefect: false } as const;
-  const connect = async () => {
-    setState({ phase: "connecting" });
-    const outcome = await connectLinkedEnvironment({
-      label: target.label,
-      requestPairing: async () => {
-        if (!mayPair) return null;
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          peerLinkEnvironment.pairClient,
-          {
-            environmentId: target.viaEnvironmentId,
-            input: { environmentId: target.environmentId },
-          },
-          quiet,
-        );
-        return result._tag === "Success" ? result.value : null;
-      },
-      reaches: async (host) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          reachesEnvironment,
-          { host, environmentId: target.environmentId },
-          quiet,
-        );
-        return result._tag === "Success" && result.value;
-      },
-      pair: async ({ host, pairingCode }) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          connectExpectedPairingUrl,
-          {
-            pairingUrl: buildPairingUrl(host, pairingCode),
-            expectedEnvironmentId: target.environmentId,
-          },
-          quiet,
-        );
-        return result._tag === "Success";
-      },
-    });
-    setState(
-      outcome.type === "unreachable"
-        ? { phase: "unreachable", label: outcome.label }
-        : { phase: "idle" },
-    );
-    return outcome;
-  };
-  return { state, connect };
 }
 
 /**

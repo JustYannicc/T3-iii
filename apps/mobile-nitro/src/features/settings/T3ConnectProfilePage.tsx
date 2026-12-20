@@ -36,6 +36,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
+import { T3_CONNECT_ENABLED } from "../../cloud/config.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
@@ -468,6 +469,8 @@ let connectPage: ViewController | undefined;
 
 /** Opens apps/mobile's T3 Account sheet. The T3 Connect page's React root is made once and reused. */
 export function openAccount(): void {
+  // Without T3 Connect there is no account sheet; opening one would leave Welcome waiting on it.
+  if (!T3_CONNECT_ENABLED) return;
   if (connectPage === undefined) {
     connectPage = new ViewController();
     renderRoot(
