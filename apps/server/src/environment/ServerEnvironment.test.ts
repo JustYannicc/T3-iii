@@ -19,6 +19,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
@@ -260,6 +261,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
 
       expect(first).toBe(second);
       expect(persisted.trim()).toBe(first);
+    }),
+  );
+
+  it.effect("offers clients no links on a single host", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-test-",
+      });
+      const capabilities = Effect.gen(function* () {
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        return (yield* serverEnvironment.getDescriptor).capabilities;
+      });
+      const singleHost = yield* capabilities.pipe(Effect.provide(layerServerEnvironment(baseDir)));
+      const stock = yield* capabilities.pipe(
+        Effect.provide(
+          layerServerEnvironment(baseDir).pipe(Layer.provide(SingleHost.layerStockForTests)),
+        ),
+      );
+      expect(singleHost.peerLinks).toBeUndefined();
+      expect(stock.peerLinks).toBe(true);
     }),
   );
 
