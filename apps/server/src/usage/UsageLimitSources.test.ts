@@ -1932,6 +1932,33 @@ describe("iii limits sources", () => {
       );
     });
 
+    it.effect("an enabled non-iii source naming a marked instance keeps the hub's reset", () => {
+      const door = makeBothDoor();
+      const otherHub = { ...hub([{ windows: [spent("five_hour", 2)] }]), origin: DOOR };
+      return run(
+        door,
+        new Map([["a", "key-a"]]),
+        Effect.gen(function* () {
+          const sources = yield* UsageLimitSources.UsageLimitSources;
+          expect((yield* sources.iiiReadings!(instanceA)).bound).toBe(false);
+          expect(yield* recover(instanceA, "hub-turn")).toBe(at(2));
+        }),
+        only(
+          { [instanceA]: claudeA },
+          {
+            [UsageLimitSourceId.make("hand-edited")]: {
+              kind: "cliproxy",
+              url: `${DOOR}/hub`,
+              managementKey: "synthetic-management-key",
+              enabled: true,
+              providerInstanceId: instanceA,
+            },
+          },
+        ),
+        [otherHub],
+      );
+    });
+
     it.effect("never reads an instance without the opt-in, priority header or not", () => {
       const door = makeBothDoor();
       return run(

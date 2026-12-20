@@ -339,9 +339,14 @@ export const makeIiiLimitsSource = Effect.fn("IiiLimitsSource.make")(function* (
       config.providerInstanceId === instanceId ? [id] : [],
     );
     const kept = yield* Ref.get(readingsRef);
+    // A marked instance takes no hub's reset, even with its own source turned off; an enabled
+    // source of another kind that names it keeps that source's say.
+    const marked = settings?.providerInstances?.[instanceId]?.usageLimits === "iii";
+    const otherActive = Object.values(settings?.usageLimitSources ?? {}).some(
+      (config) => config.enabled && config.providerInstanceId === instanceId,
+    );
     return {
-      // A marked instance never takes a hub's reset, even with its own source turned off.
-      bound: ids.length > 0 || settings?.providerInstances?.[instanceId]?.usageLimits === "iii",
+      bound: ids.length > 0 || (marked && !otherActive),
       readings: ids.flatMap((id) => {
         const reading = kept.get(id);
         return reading?.instanceId === instanceId ? [reading] : [];
@@ -357,7 +362,7 @@ export interface IiiTurnStart {
   readonly instanceId: ProviderInstanceId;
   readonly providerSessionId: string;
   readonly turnKey: string;
-  /** Where the session runs; read only for instances bound to an iii source. */
+  /** Where the session runs; read only for instances that use iii recovery. */
   readonly cwd: Effect.Effect<string | undefined>;
 }
 

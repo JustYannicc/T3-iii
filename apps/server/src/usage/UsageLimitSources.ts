@@ -85,7 +85,8 @@ export class UsageLimitSources extends Context.Service<
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
     /**
-     * Whether an enabled iii source is bound to the instance, and its sources' last good answers.
+     * Whether the instance uses iii recovery (an enabled iii source, or its iii marker with no
+     * other enabled source naming it), and its sources' last good answers.
      * Absent means no instance is bound, as in stand-ins built without iii support.
      */
     readonly iiiReadings?: (instanceId: ProviderInstanceId) => Effect.Effect<{
