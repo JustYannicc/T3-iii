@@ -51,11 +51,12 @@ export function PullRequestComposer({
   const [requestedMode, setRequestedMode] = useState<"comment" | "review">("comment");
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const reviewRef = useRef<HTMLTextAreaElement>(null);
-  const pendingComments = usePendingReviewComments(reference);
-  const clearComments = usePullRequestReviewStore((store) => store.clear);
+  const clearComments = usePullRequestReviewStore(environmentId, (store) => store.clear);
   // Unsent summaries outlive the popover; select a boolean to avoid per-keystroke renders.
   const reviewKey = pullRequestReviewKey(reference);
+  const pendingComments = usePendingReviewComments(environmentId, reviewKey);
   const summaryStarted = usePullRequestReviewStore(
+    environmentId,
     (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
   );
   const reviewStarted = pendingComments.length > 0 || summaryStarted;

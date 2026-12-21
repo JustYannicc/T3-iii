@@ -519,9 +519,10 @@ export function PullRequestApproveAction({
       setApprovedHead(null);
     }
   }
-  const pendingComments = usePendingReviewComments(reference);
   const reviewKey = pullRequestReviewKey(reference);
+  const pendingComments = usePendingReviewComments(environmentId, reviewKey);
   const summaryStarted = usePullRequestReviewStore(
+    environmentId,
     (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
   );
   const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {

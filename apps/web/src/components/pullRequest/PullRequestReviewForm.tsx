@@ -18,6 +18,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { readableFailure } from "./pullRequestDetail.logic";
 import {
+  getPullRequestReviewStore,
   pullRequestReviewKey,
   usePendingReviewComments,
   usePullRequestReviewStore,
@@ -89,11 +90,14 @@ export function PullRequestReviewForm({
   const gt = useGT();
   const resolve = useMessages();
   const [requestedVerdict, setRequestedVerdict] = useState<PullRequestReviewVerdict>("comment");
-  const comments = usePendingReviewComments(reference);
   const reviewKey = pullRequestReviewKey(reference);
-  const body = usePullRequestReviewStore((store) => store.summaries[reviewKey] ?? "");
-  const removeComments = usePullRequestReviewStore((store) => store.removeComments);
-  const setSummary = usePullRequestReviewStore((store) => store.setSummary);
+  const comments = usePendingReviewComments(environmentId, reviewKey);
+  const body = usePullRequestReviewStore(
+    environmentId,
+    (store) => store.summaries[reviewKey] ?? "",
+  );
+  const removeComments = usePullRequestReviewStore(environmentId, (store) => store.removeComments);
+  const setSummary = usePullRequestReviewStore(environmentId, (store) => store.setSummary);
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -108,7 +112,7 @@ export function PullRequestReviewForm({
   useEffect(() => {
     if (!active) cancel();
   }, [active, cancel]);
-  const clearSummary = usePullRequestReviewStore((store) => store.clearSummary);
+  const clearSummary = usePullRequestReviewStore(environmentId, (store) => store.clearSummary);
   const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {
     reportFailure: false,
   });
@@ -118,7 +122,8 @@ export function PullRequestReviewForm({
     offered.find((verdict) => verdict.value === requestedVerdict) ?? offered[0];
 
   const submit = async (verdict: (typeof VERDICTS)[number], text: string) => {
-    const submittedComments = usePullRequestReviewStore.getState().drafts[reviewKey] ?? [];
+    const submittedComments =
+      getPullRequestReviewStore(environmentId).getState().drafts[reviewKey] ?? [];
     if (pending || !canSubmit(verdict.value, text, submittedComments.length)) return;
     const submittedBody = text;
     onPendingChange(true);

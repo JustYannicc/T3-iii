@@ -1,6 +1,10 @@
-import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type PullRequestRef,
+  PullRequestReviewCommentDraft,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { create } from "zustand";
+import { createStore, useStore } from "zustand";
 import { persist, type PersistStorage } from "zustand/middleware";
 
 import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
@@ -105,138 +109,165 @@ function browserStorage() {
   }
 }
 
-const storage = resolveStorage(browserStorage());
-
-// Drafts for every PR share one stored value. What this build cannot restore from it is appended
-// to `state.unrestored` and written back by each save in the same setItem, so a save never erases
-// it, an edit at the same key cannot replace it, and no second storage key is needed.
+// Keep unreadable entries in the same write as the rest of that environment’s drafts.
 const NOTHING_CARRIED: Record<string, unknown> = { version: 0 };
-let carried = NOTHING_CARRIED;
 
-function readReviewDrafts(raw: string | null) {
-  carried = NOTHING_CARRIED;
-  if (raw === null) return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {}
-  // Like zustand's own reader, only a numeric version other than ours marks another format.
-  const ours = isRecord(value) && (typeof value.version !== "number" || value.version === 0);
-  const state = ours && isRecord(value) ? value.state : undefined;
-  if (!isRecord(value) || !isRecord(state)) {
-    carried = { version: 0, state: { unrestored: [raw] } };
-    return null;
-  }
-  const { restored, unrestored } = restoreReviewDrafts(state);
-  const earlier =
-    state.unrestored === undefined
-      ? []
-      : Array.isArray(state.unrestored)
-        ? state.unrestored
-        : [state.unrestored];
-  const list = Object.keys(unrestored).length > 0 ? [...earlier, unrestored] : earlier;
-  carried = {
-    version: 0,
-    ...value,
-    state: { ...state, ...(list.length > 0 ? { unrestored: list } : {}) },
-  };
-  return { state: restored, version: 0 };
-}
+function createReviewDraftStorage(): PersistStorage<PersistedReviewDrafts> {
+  const storage = resolveStorage(browserStorage());
+  let carried = NOTHING_CARRIED;
 
-function writeReviewDrafts(state: PersistedReviewDrafts) {
-  return JSON.stringify({
-    ...carried,
-    state: { ...(carried.state as object | undefined), ...state },
-  });
-}
-
-const reviewDraftStorage: PersistStorage<PersistedReviewDrafts> = {
-  getItem: (name) => {
-    const raw = storage.getItem(name);
-    return raw instanceof Promise ? raw.then(readReviewDrafts) : readReviewDrafts(raw);
-  },
-  setItem: (name, value) => storage.setItem(name, writeReviewDrafts(value.state)),
-  removeItem: (name) => {
+  function readReviewDrafts(raw: string | null) {
     carried = NOTHING_CARRIED;
-    return storage.removeItem(name);
-  },
-};
+    if (raw === null) return null;
+    let value: unknown;
+    try {
+      value = JSON.parse(raw);
+    } catch {}
+    // Like zustand's own reader, only a numeric version other than ours marks another format.
+    const ours = isRecord(value) && (typeof value.version !== "number" || value.version === 0);
+    const state = ours && isRecord(value) ? value.state : undefined;
+    if (!isRecord(value) || !isRecord(state)) {
+      carried = { version: 0, state: { unrestored: [raw] } };
+      return null;
+    }
+    const { restored, unrestored } = restoreReviewDrafts(state);
+    const earlier =
+      state.unrestored === undefined
+        ? []
+        : Array.isArray(state.unrestored)
+          ? state.unrestored
+          : [state.unrestored];
+    const list = Object.keys(unrestored).length > 0 ? [...earlier, unrestored] : earlier;
+    carried = {
+      version: 0,
+      ...value,
+      state: { ...state, ...(list.length > 0 ? { unrestored: list } : {}) },
+    };
+    return { state: restored, version: 0 };
+  }
 
-export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
-  persist(
-    (set) => ({
-      drafts: {},
-      commentBodies: {},
-      summaries: {},
-      addComment: (key, comment) =>
-        set((state) => ({
-          drafts: { ...state.drafts, [key]: [...(state.drafts[key] ?? EMPTY), comment] },
-        })),
-      removeComment: (key, commentId) =>
-        set((state) => {
-          const remaining = (state.drafts[key] ?? EMPTY).filter((entry) => entry.id !== commentId);
-          if (remaining.length > 0) return { drafts: { ...state.drafts, [key]: remaining } };
-          const { [key]: _removed, ...rest } = state.drafts;
-          return { drafts: rest };
-        }),
-      removeComments: (key, commentIds) =>
-        set((state) => {
-          const submitted = new Set(commentIds);
-          const remaining = (state.drafts[key] ?? EMPTY).filter(
-            (entry) => !submitted.has(entry.id),
-          );
-          if (remaining.length > 0) return { drafts: { ...state.drafts, [key]: remaining } };
-          const { [key]: _removed, ...rest } = state.drafts;
-          return { drafts: rest };
-        }),
-      clear: (key) =>
-        set((state) => {
-          const { [key]: _removed, ...rest } = state.drafts;
-          return { drafts: rest };
-        }),
-      setCommentBody: (key, body) =>
-        set((state) => {
-          const { [key]: _removed, ...rest } = state.commentBodies;
-          return { commentBodies: body.length > 0 ? { ...rest, [key]: body } : rest };
-        }),
-      clearCommentBody: (key, submittedBody) =>
-        set((state) => {
-          // A form opened again while the post was in flight is editable; keep its edits.
-          if (state.commentBodies[key] !== submittedBody) return state;
-          const { [key]: _removed, ...rest } = state.commentBodies;
-          return { commentBodies: rest };
-        }),
-      setSummary: (key, body) =>
-        set((state) => ({ summaries: { ...state.summaries, [key]: body } })),
-      clearSummary: (key, submittedBody) =>
-        set((state) => {
-          // Keep summary edits made during submission; the textarea stays editable.
-          if (state.summaries[key] !== submittedBody) return state;
-          const { [key]: _removed, ...rest } = state.summaries;
-          return { summaries: rest };
-        }),
-    }),
-    {
-      name: "t3code:pull-request-review-drafts:v1",
-      storage: reviewDraftStorage,
-      partialize: ({ drafts, summaries, commentBodies }) => ({ drafts, summaries, commentBodies }),
-      merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted).restored }),
+  function writeReviewDrafts(state: PersistedReviewDrafts) {
+    return JSON.stringify({
+      ...carried,
+      state: { ...(carried.state as object | undefined), ...state },
+    });
+  }
+
+  return {
+    getItem: (name) => {
+      const raw = storage.getItem(name);
+      return raw instanceof Promise ? raw.then(readReviewDrafts) : readReviewDrafts(raw);
     },
-  ),
-);
+    setItem: (name, value) => storage.setItem(name, writeReviewDrafts(value.state)),
+    removeItem: (name) => {
+      carried = NOTHING_CARRIED;
+      return storage.removeItem(name);
+    },
+  };
+}
 
-const storageKey = usePullRequestReviewStore.persist?.getOptions().name;
-if (typeof window !== "undefined" && storageKey) {
-  const unsubscribe = subscribeLocalStorageKey(storageKey, () => {
-    void usePullRequestReviewStore.persist?.rehydrate();
-  });
-  import.meta.hot?.dispose(unsubscribe);
+function createReviewStore(environmentId: EnvironmentId) {
+  // v1 has no environment ownership. Separate documents also keep stale tabs on different
+  // servers from overwriting each other's drafts before a storage event arrives.
+  const storageKey = `t3code:pull-request-review-drafts:v2:${environmentId}`;
+  const store = createStore<PullRequestReviewStoreState>()(
+    persist(
+      (set) => ({
+        drafts: {},
+        commentBodies: {},
+        summaries: {},
+        addComment: (key, comment) =>
+          set((state) => ({
+            drafts: { ...state.drafts, [key]: [...(state.drafts[key] ?? EMPTY), comment] },
+          })),
+        removeComment: (key, commentId) =>
+          set((state) => {
+            const remaining = (state.drafts[key] ?? EMPTY).filter(
+              (entry) => entry.id !== commentId,
+            );
+            if (remaining.length > 0) return { drafts: { ...state.drafts, [key]: remaining } };
+            const { [key]: _removed, ...rest } = state.drafts;
+            return { drafts: rest };
+          }),
+        removeComments: (key, commentIds) =>
+          set((state) => {
+            const submitted = new Set(commentIds);
+            const remaining = (state.drafts[key] ?? EMPTY).filter(
+              (entry) => !submitted.has(entry.id),
+            );
+            if (remaining.length > 0) return { drafts: { ...state.drafts, [key]: remaining } };
+            const { [key]: _removed, ...rest } = state.drafts;
+            return { drafts: rest };
+          }),
+        clear: (key) =>
+          set((state) => {
+            const { [key]: _removed, ...rest } = state.drafts;
+            return { drafts: rest };
+          }),
+        setCommentBody: (key, body) =>
+          set((state) => {
+            const { [key]: _removed, ...rest } = state.commentBodies;
+            return { commentBodies: body.length > 0 ? { ...rest, [key]: body } : rest };
+          }),
+        clearCommentBody: (key, submittedBody) =>
+          set((state) => {
+            // A form opened again while the post was in flight is editable; keep its edits.
+            if (state.commentBodies[key] !== submittedBody) return state;
+            const { [key]: _removed, ...rest } = state.commentBodies;
+            return { commentBodies: rest };
+          }),
+        setSummary: (key, body) =>
+          set((state) => ({ summaries: { ...state.summaries, [key]: body } })),
+        clearSummary: (key, submittedBody) =>
+          set((state) => {
+            // Keep summary edits made during submission; the textarea stays editable.
+            if (state.summaries[key] !== submittedBody) return state;
+            const { [key]: _removed, ...rest } = state.summaries;
+            return { summaries: rest };
+          }),
+      }),
+      {
+        name: storageKey,
+        storage: createReviewDraftStorage(),
+        partialize: ({ drafts, summaries, commentBodies }) => ({
+          drafts,
+          summaries,
+          commentBodies,
+        }),
+        merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted).restored }),
+      },
+    ),
+  );
+
+  if (typeof window !== "undefined") {
+    const unsubscribe = subscribeLocalStorageKey(storageKey, () => {
+      void store.persist.rehydrate();
+    });
+    import.meta.hot?.dispose(unsubscribe);
+  }
+  return store;
+}
+
+const stores = new Map<EnvironmentId, ReturnType<typeof createReviewStore>>();
+
+export function getPullRequestReviewStore(environmentId: EnvironmentId) {
+  const existing = stores.get(environmentId);
+  if (existing) return existing;
+  const store = createReviewStore(environmentId);
+  stores.set(environmentId, store);
+  return store;
+}
+
+export function usePullRequestReviewStore<T>(
+  environmentId: EnvironmentId,
+  select: (state: PullRequestReviewStoreState) => T,
+): T {
+  return useStore(getPullRequestReviewStore(environmentId), select);
 }
 
 export function usePendingReviewComments(
-  reference: PullRequestRef,
+  environmentId: EnvironmentId,
+  key: string,
 ): ReadonlyArray<PendingReviewComment> {
-  return usePullRequestReviewStore(
-    (store) => store.drafts[pullRequestReviewKey(reference)] ?? EMPTY,
-  );
+  return usePullRequestReviewStore(environmentId, (store) => store.drafts[key] ?? EMPTY);
 }

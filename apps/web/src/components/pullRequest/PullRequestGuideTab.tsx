@@ -10,6 +10,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import type { ExcerptCommenting } from "./guide/GuideExcerpt";
 import { GuideProseContext } from "./guide/GuideProse";
+import { guideRunKey } from "./guide/guideRunStore";
 import { GuideTour } from "./guide/GuideTour";
 import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 import {
@@ -59,9 +60,9 @@ export function PullRequestGuideTab({
     title,
   });
   const reviewKey = pullRequestReviewKey(reference);
-  const pending = usePendingReviewComments(reference);
-  const addComment = usePullRequestReviewStore((store) => store.addComment);
-  const removeComment = usePullRequestReviewStore((store) => store.removeComment);
+  const pending = usePendingReviewComments(environmentId, reviewKey);
+  const addComment = usePullRequestReviewStore(environmentId, (store) => store.addComment);
+  const removeComment = usePullRequestReviewStore(environmentId, (store) => store.removeComment);
   const commenting: ExcerptCommenting | null =
     !canComment && onAskAboutLines === null
       ? null
@@ -165,6 +166,7 @@ export function PullRequestGuideTab({
   return (
     <GuideProseContext value={{ environmentId, cwd: workspaceRoot }}>
       <GuideTour
+        key={guideRunKey(environmentId, reference)}
         environmentId={environmentId}
         reference={reference}
         guide={guide}

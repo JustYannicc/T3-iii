@@ -53,9 +53,15 @@ export function PullRequestCommentForm({
   const gt = useGT();
   const reviewKey = pullRequestReviewKey(reference);
   // Kept outside the form, which unmounts when the user leaves the pull request.
-  const body = usePullRequestReviewStore((store) => store.commentBodies[reviewKey] ?? "");
-  const setCommentBody = usePullRequestReviewStore((store) => store.setCommentBody);
-  const clearCommentBody = usePullRequestReviewStore((store) => store.clearCommentBody);
+  const body = usePullRequestReviewStore(
+    environmentId,
+    (store) => store.commentBodies[reviewKey] ?? "",
+  );
+  const setCommentBody = usePullRequestReviewStore(environmentId, (store) => store.setCommentBody);
+  const clearCommentBody = usePullRequestReviewStore(
+    environmentId,
+    (store) => store.clearCommentBody,
+  );
   const setBody = (next: string) => setCommentBody(reviewKey, next);
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
   const locked = submitting !== null || actionPending;

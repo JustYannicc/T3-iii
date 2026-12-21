@@ -1,7 +1,16 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { type PendingReviewComment, usePullRequestReviewStore } from "./pullRequestReviewStore";
+import {
+  getPullRequestReviewStore,
+  type PendingReviewComment,
+  pullRequestReviewKey,
+} from "./pullRequestReviewStore";
 import { createMemoryStorage } from "../../lib/storage";
+
+const environmentId = EnvironmentId.make("server-a");
+const storageKey = `t3code:pull-request-review-drafts:v2:${environmentId}`;
+const reviewStore = getPullRequestReviewStore(environmentId);
 
 function comment(id: string, body = id): PendingReviewComment {
   return { id, body, path: "src/app.ts", position: { kind: "added", newLine: 1 } };
@@ -9,81 +18,107 @@ function comment(id: string, body = id): PendingReviewComment {
 
 describe("pull request review drafts", () => {
   beforeEach(() => {
-    usePullRequestReviewStore.setState({ drafts: {}, summaries: {}, commentBodies: {} });
+    reviewStore.setState({ drafts: {}, summaries: {}, commentBodies: {} });
   });
 
   it("removes only the line comments included in a submitted snapshot", () => {
-    const store = usePullRequestReviewStore.getState();
+    const store = reviewStore.getState();
     store.addComment("review-a", comment("submitted"));
-    const submittedIds =
-      usePullRequestReviewStore.getState().drafts["review-a"]?.map((entry) => entry.id) ?? [];
+    const submittedIds = reviewStore.getState().drafts["review-a"]?.map((entry) => entry.id) ?? [];
 
-    usePullRequestReviewStore.getState().addComment("review-a", comment("added-in-flight"));
-    usePullRequestReviewStore.getState().removeComments("review-a", submittedIds);
+    reviewStore.getState().addComment("review-a", comment("added-in-flight"));
+    reviewStore.getState().removeComments("review-a", submittedIds);
 
-    expect(usePullRequestReviewStore.getState().drafts["review-a"]).toEqual([
-      comment("added-in-flight"),
-    ]);
+    expect(reviewStore.getState().drafts["review-a"]).toEqual([comment("added-in-flight")]);
   });
 
   it("does not clear a summary revised while submission is in flight", () => {
-    const store = usePullRequestReviewStore.getState();
+    const store = reviewStore.getState();
     store.setSummary("review-a", "Submitted body");
-    usePullRequestReviewStore.getState().setSummary("review-a", "Revised body");
-    usePullRequestReviewStore.getState().clearSummary("review-a", "Submitted body");
+    reviewStore.getState().setSummary("review-a", "Revised body");
+    reviewStore.getState().clearSummary("review-a", "Submitted body");
 
-    expect(usePullRequestReviewStore.getState().summaries["review-a"]).toBe("Revised body");
+    expect(reviewStore.getState().summaries["review-a"]).toBe("Revised body");
   });
 
-  // regression: #42078 line comments and the summary were lost when the window reloaded
-  it("keeps unsubmitted line comments, the summary and a comment across a reload", async () => {
-    vi.stubGlobal("localStorage", createMemoryStorage());
-    vi.useFakeTimers();
+  it("keeps drafts for the same PR on different servers separate across a reload and late submission", async () => {
+    const otherId = EnvironmentId.make("server-b");
+    const key = pullRequestReviewKey({
+      projectId: ProjectId.make("shared"),
+      host: "github.com",
+      repository: "owner/repo",
+      number: 7,
+    });
+    const legacyKey = "t3code:pull-request-review-drafts:v1";
+    const legacy = JSON.stringify({
+      state: {
+        drafts: { [key]: [comment("old")] },
+        summaries: { [key]: "old" },
+        commentBodies: { [key]: "old" },
+      },
+      version: 0,
+    });
+    const storage = createMemoryStorage();
+    storage.setItem(legacyKey, legacy);
+    vi.stubGlobal("localStorage", storage);
     vi.resetModules();
     try {
-      const before = await import("./pullRequestReviewStore");
-      before.usePullRequestReviewStore.getState().addComment("review-a", comment("drafted"));
-      before.usePullRequestReviewStore.getState().setSummary("review-a", "Drafted summary");
-      before.usePullRequestReviewStore.getState().setCommentBody("review-a", "Drafted comment");
-      await vi.runAllTimersAsync();
+      const { getPullRequestReviewStore: open } = await import("./pullRequestReviewStore");
+      const a = open(environmentId).getState();
+      expect([a.drafts, a.summaries, a.commentBodies]).toEqual([{}, {}, {}]);
+      a.addComment(key, comment("submitted"));
+      a.setSummary(key, "Summary");
+      a.setCommentBody(key, "Comment");
+      const b = open(otherId).getState();
+      expect([b.drafts, b.summaries, b.commentBodies]).toEqual([{}, {}, {}]);
+      b.addComment(key, comment("pending"));
+      b.setSummary(key, "Summary");
+      b.setCommentBody(key, "Comment");
+      a.removeComments(key, ["submitted"]);
+      a.clearSummary(key, "Summary");
+      a.clearCommentBody(key, "Comment");
+      open(environmentId).getState().setSummary(key, "Next review");
 
       vi.resetModules();
-      const after = await import("./pullRequestReviewStore");
-      await vi.runAllTimersAsync();
-
-      expect(after.usePullRequestReviewStore.getState().drafts["review-a"]).toEqual([
-        comment("drafted"),
+      const { getPullRequestReviewStore: reload } = await import("./pullRequestReviewStore");
+      expect(reload(otherId).getState()).toMatchObject({
+        drafts: { [key]: [comment("pending")] },
+        summaries: { [key]: "Summary" },
+        commentBodies: { [key]: "Comment" },
+      });
+      const again = reload(environmentId).getState();
+      expect([again.drafts, again.summaries, again.commentBodies]).toEqual([
+        {},
+        { [key]: "Next review" },
+        {},
       ]);
-      expect(after.usePullRequestReviewStore.getState().summaries["review-a"]).toBe(
-        "Drafted summary",
-      );
-      expect(after.usePullRequestReviewStore.getState().commentBodies["review-a"]).toBe(
-        "Drafted comment",
-      );
+      expect(storage.getItem(legacyKey)).toBe(legacy);
     } finally {
-      vi.useRealTimers();
       vi.unstubAllGlobals();
       vi.resetModules();
     }
   });
 
   it("syncs review drafts across tabs without overwriting another tab's saves", async () => {
-    const storageKey = "t3code:pull-request-review-drafts:v1";
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);
     vi.stubGlobal("window", new EventTarget());
     vi.resetModules();
     try {
-      const thisTab = await import("./pullRequestReviewStore");
+      const thisTab = (await import("./pullRequestReviewStore")).getPullRequestReviewStore(
+        environmentId,
+      );
       vi.resetModules();
-      const otherTab = await import("./pullRequestReviewStore");
+      const otherTab = (await import("./pullRequestReviewStore")).getPullRequestReviewStore(
+        environmentId,
+      );
 
-      otherTab.usePullRequestReviewStore.getState().addComment("review-b", comment("from-b"));
-      otherTab.usePullRequestReviewStore.getState().setSummary("review-b", "Summary B");
-      otherTab.usePullRequestReviewStore.getState().setCommentBody("review-b", "Comment B");
+      otherTab.getState().addComment("review-b", comment("from-b"));
+      otherTab.getState().setSummary("review-b", "Summary B");
+      otherTab.getState().setCommentBody("review-b", "Comment B");
       window.dispatchEvent(Object.assign(new Event("storage"), { key: storageKey }));
 
-      thisTab.usePullRequestReviewStore.getState().setCommentBody("review-a", "Comment A");
+      thisTab.getState().setCommentBody("review-a", "Comment A");
 
       const saved = JSON.parse(String(sharedStorage.getItem(storageKey))) as {
         state: unknown;
@@ -96,7 +131,7 @@ describe("pull request review drafts", () => {
 
       sharedStorage.removeItem(storageKey);
       window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
-      const cleared = thisTab.usePullRequestReviewStore.getState();
+      const cleared = thisTab.getState();
       expect({
         drafts: cleared.drafts,
         summaries: cleared.summaries,
@@ -109,7 +144,6 @@ describe("pull request review drafts", () => {
     }
   });
 
-  const storageKey = "t3code:pull-request-review-drafts:v1";
   const unknownComment = { ...comment("unknown"), position: { kind: "added", newLine: null } };
   const partlyRestorable = JSON.stringify({
     state: {
@@ -228,7 +262,9 @@ describe("pull request review drafts", () => {
     });
     vi.resetModules();
     try {
-      const { usePullRequestReviewStore: store } = await import("./pullRequestReviewStore");
+      const store = (await import("./pullRequestReviewStore")).getPullRequestReviewStore(
+        environmentId,
+      );
       expect(store.getState().summaries).toEqual(restored);
       store.getState().setSummary(edit, "Summary B");
 
@@ -237,7 +273,9 @@ describe("pull request review drafts", () => {
       expect(JSON.parse(String(values.get(storageKey)))).toEqual(saved);
 
       vi.resetModules();
-      const { usePullRequestReviewStore: reloaded } = await import("./pullRequestReviewStore");
+      const reloaded = (await import("./pullRequestReviewStore")).getPullRequestReviewStore(
+        environmentId,
+      );
       const kept = room > 100 ? { ...restored, [edit]: "Summary B" } : restored;
       expect(reloaded.getState().summaries).toEqual(kept);
       reloaded.getState().setSummary(edit, "Summary B");
