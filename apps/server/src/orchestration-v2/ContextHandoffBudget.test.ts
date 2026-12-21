@@ -296,10 +296,11 @@ describe("handoff budget", () => {
 
     it("keeps the newest command result ahead of later tool references under pressure", () => {
       const check = command(1, 1, "ok".repeat(450));
-      const read = historicalMessage({
-        ...item("read", 1),
+      const tool = historicalMessage({
+        ...item("tool", 1),
         type: "dynamic_tool",
-        toolName: "Read private-file.txt",
+        title: "private_title",
+        toolName: "private_title",
         input: { path: "private-file.txt" },
       });
       const fetch = historicalMessage({
@@ -309,17 +310,17 @@ describe("handoff budget", () => {
         patterns: ["private query"],
         results: [{ url: "https://example.com/docs", snippet: "page body" }],
       });
-      assert.isNotNull(read);
+      assert.isNotNull(tool);
       assert.isNotNull(fetch);
-      assert.notInclude(read.text, "private-file");
+      assert.notInclude(tool.text, "private");
       assert.equal(fetch.text, "Web search (results not included)");
       const selected = selectHistory({
-        messages: [user(1, "Test"), check, read, fetch, assistant(1, "Done")],
+        messages: [user(1, "Test"), check, tool, fetch, assistant(1, "Done")],
         coverage: "run 1",
         budget: 2_400,
       });
       assert.include(selected.messages, check);
-      assert.deepEqual(selected.omittedItemIds, [read.itemId, fetch.itemId]);
+      assert.deepEqual(selected.omittedItemIds, [tool.itemId, fetch.itemId]);
       assert.equal(selected.omittedItems, 2);
       assert.isAtMost(historyCost(selected.messages, selected.context), 2_400);
     });

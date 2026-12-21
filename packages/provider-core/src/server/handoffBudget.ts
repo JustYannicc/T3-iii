@@ -174,8 +174,13 @@ export function historicalMessage(
       break;
     case "dynamic_tool": {
       // ACP can put a free-form title containing arguments in toolName.
+      const { toolName } = item;
       const name =
-        item.toolName && /^[a-zA-Z0-9_.-]{1,128}$/.test(item.toolName) ? item.toolName : "unknown";
+        toolName === "Read" ||
+        toolName === "Grep" ||
+        (toolName && toolName !== item.title?.trim() && /^[a-zA-Z0-9_.-]{1,128}$/.test(toolName))
+          ? toolName
+          : "unknown";
       text = `Tool call: ${name} (arguments and result not included)`;
       break;
     }
