@@ -1,5 +1,6 @@
 import {
   clientRpcRequiredScopes,
+  ORCHESTRATION_V2_WS_METHODS,
   sessionGrantsScope,
   type EnvironmentId,
   type AuthSessionState,
@@ -17,6 +18,8 @@ function makeCommandPermissions<R, E>(
   method: string,
 ) {
   const sessions = createEnvironmentSessionAtoms(runtime);
+  // Automatic visits can run on reconnect while the previous session's grants are still cached.
+  const waitForRefresh = method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand;
   const requiredScopes = (input?: unknown) => clientRpcRequiredScopes(method, input);
   const atomsByEnvironment = Atom.family((environmentId: EnvironmentId | null) =>
     Atom.family((scopeKey: string) =>
@@ -27,6 +30,7 @@ function makeCommandPermissions<R, E>(
         const result = get(sessions.sessionStateAtom(environmentId));
         const session = AsyncResult.getOrElse(result, () => null);
         return (
+          (!waitForRefresh || !result.waiting) &&
           result._tag !== "Failure" &&
           session !== null &&
           scopes.every((scope) => sessionGrantsScope(session, scope))
@@ -49,7 +53,7 @@ function makeCommandPermissions<R, E>(
         Effect.gen(function* () {
           yield* AtomRegistry.mount(registry, atom);
           const session = yield* AtomRegistry.getResult(registry, atom, {
-            suspendOnWaiting: false,
+            suspendOnWaiting: waitForRefresh,
           }).pipe(
             Effect.timeoutOption(6_000),
             Effect.orElseSucceed(() => Option.none<AuthSessionState>()),

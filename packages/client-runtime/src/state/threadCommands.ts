@@ -3,6 +3,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
@@ -21,6 +22,7 @@ import {
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
+  type VisitThreadInput,
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
@@ -64,7 +66,7 @@ import {
   unsettleThread,
   unsnoozeThread,
   updateThreadMetadata,
-  visitThread,
+  threadVisitCommand,
   withCommandDispatch,
   watchThreadPullRequest,
 } from "../operations/commands.ts";
@@ -254,6 +256,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     input: { readonly threadId: ThreadId; readonly server: string; readonly noticeAt: number },
   ) =>
     mcpNoticeSignedInFamily(JSON.stringify([mcpSignInKey(environmentId, input), input.noticeAt]));
+  const dispatchVisit = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:commands:thread:visit",
+    tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+  });
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
@@ -272,7 +278,23 @@ export function createThreadEnvironmentAtoms<R, E>(
     reorderPin: threadCommand("reorder-pin", reorderPinnedThread),
     setAutoSettle: threadCommand("set-auto-settle", setThreadAutoSettle),
     reorderActive: threadCommand("reorder-active", reorderActiveThread),
-    visit: threadCommand("visit", visitThread),
+    visit: {
+      ...inThreadOrder(
+        {
+          label: dispatchVisit.label,
+          run: (registry, { environmentId, input }: Target<VisitThreadInput>) =>
+            threadVisitCommand(input).pipe(
+              Effect.flatMap((command) =>
+                dispatchVisit.run(registry, { environmentId, input: command }),
+              ),
+              provideAtomRuntime(registry, runtime),
+            ),
+        },
+        (input) => input.threadId,
+      ),
+      permissionAtom: (id: EnvironmentId) =>
+        dispatchVisit.permissionAtom(id, { type: "thread.visit" }),
+    },
     markUnread: threadCommand("mark-unread", markThreadUnread),
     updateMetadata: threadCommand("update-metadata", updateThreadMetadata),
     linkPullRequest: threadCommand("link-pull-request", linkThreadPullRequest),

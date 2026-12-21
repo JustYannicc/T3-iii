@@ -22,7 +22,11 @@ vi.mock(import("../../state/threads"), async (original) => {
     },
     threadEnvironment: {
       ...actual.threadEnvironment,
-      visit: { label: "visit", run: mocks.visitRun } as never,
+      visit: {
+        label: "visit",
+        permissionAtom: () => Atom.make(true),
+        run: mocks.visitRun,
+      } as never,
     },
   };
 });

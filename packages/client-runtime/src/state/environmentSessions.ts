@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
-import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -219,6 +218,12 @@ export class EnvironmentSessions extends Context.Service<
     ) => Stream.Stream<Option.Option<RpcSession>>;
     /** Established sessions so far; a failed one-shot read can watch it to run again. */
     readonly sessionGeneration: (environmentId: EnvironmentId) => Stream.Stream<number>;
+    /** Follows grants across reconnects, credential changes and shared session refreshes. */
+    readonly permissionChanges: (
+      environmentId: EnvironmentId,
+      method: string,
+      input?: unknown,
+    ) => Stream.Stream<boolean>;
     /** Fails unless the host's session grants every scope `method` needs for `input`. */
     readonly authorize: (
       environmentId: EnvironmentId,
@@ -253,7 +258,7 @@ interface SessionEntry {
   readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
   readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession>>;
   readonly generation: SubscriptionRef.SubscriptionRef<number>;
-  readonly sessionState: Ref.Ref<Option.Option<CachedSessionState>>;
+  readonly sessionState: SubscriptionRef.SubscriptionRef<Option.Option<CachedSessionState>>;
   readonly sessionStateLock: Semaphore.Semaphore;
 }
 
@@ -275,7 +280,7 @@ const make = Effect.gen(function* () {
     lookup: Effect.fn("EnvironmentSessions.sync")(function* (environmentId: EnvironmentId) {
       const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
       const generation = yield* SubscriptionRef.make(0);
-      const sessionStateCache = yield* Ref.make(Option.none<CachedSessionState>());
+      const sessionStateCache = yield* SubscriptionRef.make(Option.none<CachedSessionState>());
       let seenGeneration = INITIAL_SESSION_GENERATION;
       // Update generation before session from the same connection stream so readers waiting on
       // transportSession observe the established session's generation without racing.
@@ -292,7 +297,7 @@ const make = Effect.gen(function* () {
         ),
         {
           onRemoved: Stream.fromEffect(
-            Ref.set(sessionStateCache, Option.none()).pipe(
+            SubscriptionRef.set(sessionStateCache, Option.none()).pipe(
               Effect.as(null as EnvironmentConnection | null),
             ),
           ),
@@ -374,7 +379,7 @@ const make = Effect.gen(function* () {
               const prepared = currentPrepared.value;
               const session = currentSession.value;
               const now = yield* Clock.currentTimeMillis;
-              const cached = Option.getOrUndefined(yield* Ref.get(entry.sessionState));
+              const cached = Option.getOrUndefined(yield* SubscriptionRef.get(entry.sessionState));
               if (
                 cached?.session === session &&
                 sameHttpAuthorization(cached.httpAuthorization, prepared.httpAuthorization) &&
@@ -393,7 +398,7 @@ const make = Effect.gen(function* () {
                   prepared.httpAuthorization,
                 );
               if (stillMatches) {
-                yield* Ref.set(
+                yield* SubscriptionRef.set(
                   entry.sessionState,
                   Option.some({
                     session,
@@ -436,6 +441,17 @@ const make = Effect.gen(function* () {
     preparedConnection: changes((entry) => entry.prepared),
     transportSession: changes((entry) => entry.session),
     sessionGeneration: changes((entry) => entry.generation),
+    permissionChanges: (environmentId, method, input) =>
+      changes((entry) => entry.session)(environmentId).pipe(
+        Stream.zipLatest(changes((entry) => entry.prepared)(environmentId)),
+        Stream.zipLatest(changes((entry) => entry.sessionState)(environmentId)),
+        Stream.mapEffect(([[session, prepared]]) =>
+          Option.isSome(session) && Option.isSome(prepared)
+            ? Effect.isSuccess(authorize(environmentId, method, input))
+            : Effect.succeed(false),
+        ),
+        Stream.changes,
+      ),
     authorize,
   });
 });

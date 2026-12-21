@@ -766,17 +766,17 @@ export const unsnoozeThread = Effect.fn("EnvironmentCommands.unsnoozeThread")(fu
   });
 });
 
-export const visitThread = Effect.fn("EnvironmentCommands.visitThread")(function* (
+export const threadVisitCommand = Effect.fn("EnvironmentCommands.threadVisitCommand")(function* (
   input: VisitThreadInput,
 ) {
-  return yield* dispatch({
+  return {
     type: "thread.visit",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     visitedAt: input.visitedAt,
     ...(input.opened ? { opened: true } : {}),
     ...(input.searchQuery ? { searchQuery: input.searchQuery } : {}),
-  });
+  } as const;
 });
 
 export const markThreadUnread = Effect.fn("EnvironmentCommands.markThreadUnread")(function* (

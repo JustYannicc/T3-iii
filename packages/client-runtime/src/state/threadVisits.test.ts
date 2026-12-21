@@ -21,10 +21,14 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { VisitThreadInput } from "../operations/commands.ts";
-import { recordRpcStream } from "../../testkit/story/Runner.ts";
+import { awaitAtomSuccess, makeAtomRuntime, recordRpcStream } from "../../testkit/story/Runner.ts";
 import * as Story from "../../testkit/story/Story.ts";
+import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { environmentSessionGenerationAtom } from "./runtime.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
+import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 import {
   createThreadVisitTracker,
@@ -65,6 +69,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
+  const permission = Atom.make(true);
   const threadOpens = makeThreadOpenLedger();
   const tracker = createThreadVisitTracker({
     threadOpens,
@@ -72,6 +77,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     sessionGenerationAtom: () => sessionGenerationAtom,
     visit: {
       label: "test-visit",
+      permissionAtom: () => permission,
       run: (_registry, value) =>
         Effect.suspend(() => {
           attempts.push(value.input);
@@ -99,6 +105,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     },
     reconnect: () => registry.set(sessionGenerationAtom, registry.get(sessionGenerationAtom) + 1),
     mount: () => registry.mount(tracker(ref)),
+    allowVisits: (allowed: boolean) => registry.set(permission, allowed),
     setOnline: (value: boolean) => {
       online = value;
     },
@@ -150,7 +157,9 @@ it("keeps a mark-unread on the open thread until new activity lands", () => {
   using t = setup("thread-unread", { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null });
   t.mount();
   t.update({ lastVisitedAt: at(10) });
+  t.allowVisits(false);
   t.update({ lastVisitedAt: at(5) });
+  t.allowVisits(true);
   vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS);
   expect(t.visits).toHaveLength(1);
 
@@ -160,6 +169,7 @@ it("keeps a mark-unread on the open thread until new activity lands", () => {
 
 it("waits for the shell and records local visits for servers without tracking", () => {
   using t = setup("thread-local", null);
+  t.allowVisits(false);
   t.mount();
   expect(t.visits).toEqual([]);
   t.update({ updatedAt: at(10), latestRun: null });
@@ -210,6 +220,8 @@ it("retries rejected opens only once per connection generation", async () => {
   }
   expect(t.attempts).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1_000);
+  t.allowVisits(false);
+  t.allowVisits(true);
   expect(t.attempts).toHaveLength(1);
   t.reconnect();
   await vi.advanceTimersByTimeAsync(0);
@@ -221,6 +233,104 @@ it("retries rejected opens only once per connection generation", async () => {
 
 const encodeShellStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
 
+effectIt.effect("keeps read-only opens off the wire and catches up on a permission refresh", () => {
+  const box = Story.Host.define("env-visit-permissions", {
+    label: "Visit permissions",
+    httpBaseUrl: "https://env-visit-permissions.example.test",
+  });
+  const ref = { environmentId: box.environmentId, threadId: ThreadId.make("reader") };
+  return Story.make({ name: "visit permissions", hosts: [box] })(
+    Story.Client.registerBearer(box),
+    Story.Client.awaitConnected(box),
+    Story.do("open, reconnect and change grants", (state) =>
+      Effect.gen(function* () {
+        const host = state.host(box);
+        const commands = yield* Queue.unbounded<OrchestrationV2Command>();
+        host.setRpcHandler(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, ({ socket, request }) =>
+          Queue.offer(commands, request.payload as OrchestrationV2Command).pipe(
+            Effect.map(() => socket.sendExitSuccess(request.id, { sequence: 1 })),
+          ),
+        );
+        host.setSessionOverride({
+          authenticated: true,
+          scopes: ["orchestration:operate"],
+          permissions: ["orchestration:read"],
+        });
+        const runtime = yield* makeAtomRuntime(state);
+        const { visit } = createThreadEnvironmentAtoms(
+          runtime,
+          () => Atom.make(null),
+          () => Atom.make(undefined),
+        );
+        const registry = state.atomRegistry;
+        const session = createEnvironmentSessionAtoms(runtime).sessionStateAtom(box.environmentId);
+        yield* AtomRegistry.mount(registry, session);
+        yield* awaitAtomSuccess(registry, session);
+        const shell = Atom.make<Shell>({
+          environmentId: box.environmentId,
+          id: ref.threadId,
+          updatedAt: at(10),
+          lastVisitedAt: null,
+          latestRun: null,
+        });
+        const tracker = createThreadVisitTracker({
+          threadOpens: makeThreadOpenLedger(),
+          threadShellAtom: () => shell,
+          sessionGenerationAtom: (id) => environmentSessionGenerationAtom(runtime, id),
+          visit,
+        });
+        yield* AtomRegistry.mount(registry, tracker(ref));
+        yield* TestClock.adjust("0 millis");
+        expect(yield* Queue.size(commands)).toBe(0);
+        yield* Story.Client.reconnect(box).run(state);
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Queue.size(commands)).toBe(0);
+        const direct = yield* Effect.exit(
+          visit.run(registry, {
+            environmentId: box.environmentId,
+            input: { threadId: ref.threadId, visitedAt: at(10), opened: true, searchQuery: "test" },
+          }),
+        );
+        expect(direct._tag).toBe("Failure");
+        expect(yield* Queue.size(commands)).toBe(0);
+
+        host.setSessionOverride({ authenticated: true, permissions: ["orchestration:operate"] });
+        registry.refresh(session);
+        expect(yield* Queue.take(commands)).toMatchObject({
+          type: "thread.visit",
+          opened: true,
+          visitedAt: at(10),
+        });
+        registry.set(shell, { ...registry.get(shell), updatedAt: at(15) });
+        const refresh = yield* Deferred.make<void>();
+        host.setHttpHandler("/api/auth/session", () =>
+          Deferred.await(refresh).pipe(Effect.as(new Response("unavailable", { status: 500 }))),
+        );
+        registry.refresh(session);
+        registry.set(shell, {
+          ...registry.get(shell),
+          updatedAt: at(20),
+          latestRun: { completedAt: at(20) },
+        });
+        yield* TestClock.adjust("1 second");
+        expect(yield* Queue.size(commands)).toBe(0);
+        yield* Deferred.succeed(refresh, undefined);
+        host.setSessionOverride({ authenticated: true, permissions: [] });
+        host.setHttpHandler("/api/auth/session", undefined);
+        yield* TestClock.adjust("60 seconds");
+        expect(yield* Queue.size(commands)).toBe(0);
+        host.setSessionOverride(null);
+        registry.refresh(session);
+        expect(yield* Queue.take(commands)).toMatchObject({
+          type: "thread.visit",
+          visitedAt: at(20),
+        });
+        expect(yield* Queue.size(commands)).toBe(0);
+      }),
+    ),
+  );
+});
+
 effectIt.effect(
   "tracks a thread as a service through real runtime, respecting viewing gate and session retry",
   () => {
@@ -231,6 +341,7 @@ effectIt.effect(
     const threadId = ThreadId.make("thread-service");
     const thread = { ...v2ThreadShell, id: threadId };
     let rejectNextVisit = false;
+    let denyNextVisit = false;
 
     return Story.make({ name: "thread-visits-service", hosts: [box] })(
       Story.Client.registerBearer(box),
@@ -254,6 +365,13 @@ effectIt.effect(
                 if (rejectNextVisit) {
                   rejectNextVisit = false;
                   socket.sendExitDie(request.id, "rejected");
+                } else if (denyNextVisit) {
+                  denyNextVisit = false;
+                  socket.sendExitFail(request.id, {
+                    _tag: "EnvironmentAuthorizationError",
+                    message: "Visit denied",
+                    requiredScope: "orchestration:operate",
+                  });
                 } else {
                   socket.sendExitSuccess(request.id, { sequence: 2 });
                 }
@@ -361,8 +479,44 @@ effectIt.effect(
             yield* TestClock.adjust(`${VISIT_RETRY_THROTTLE_MS} millis`);
             expect(yield* Queue.size(commands)).toBe(0);
 
-            // 4. Reconnecting starts generation 2 and retries now that the throttle has already elapsed.
+            // A read-only replacement session cannot take the retry.
+            host.setSessionOverride({ authenticated: true, permissions: ["orchestration:read"] });
             yield* Story.Client.reconnect(box, { minGeneration: 2 }).run(state);
+            yield* TestClock.adjust("10 seconds");
+            expect(yield* Queue.size(commands)).toBe(0);
+            // A grant can also change between the local check and the reply.
+            const sessions = Context.get(
+              state.runtimeContext(),
+              EnvironmentSessions.EnvironmentSessions,
+            );
+            const refresh = (operate: boolean) =>
+              Effect.gen(function* () {
+                host.setSessionOverride({
+                  authenticated: true,
+                  permissions: operate ? ["orchestration:operate"] : [],
+                });
+                yield* TestClock.adjust("30 seconds");
+                expect(
+                  yield* Effect.isSuccess(
+                    sessions.authorize(
+                      box.environmentId,
+                      ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+                      { type: "thread.visit" },
+                    ),
+                  ),
+                ).toBe(operate);
+              });
+            denyNextVisit = true;
+            yield* refresh(true);
+            expect(yield* Queue.take(commands)).toMatchObject({
+              type: "thread.visit",
+              threadId,
+              opened: true,
+            });
+            yield* refresh(false);
+            yield* TestClock.adjust("1 second");
+            expect(yield* Queue.size(commands)).toBe(0);
+            yield* refresh(true);
             expect(yield* Queue.take(commands)).toMatchObject({
               type: "thread.visit",
               threadId,
