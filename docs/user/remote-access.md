@@ -1,5 +1,7 @@
 # Remote access
 
+> **Using T3-iii?** Follow [Connect to one host](./single-host-viewer.md). The rest of this page describes upstream T3 Code. Its T3 Connect, SSH, load balancing and local desktop server instructions don't apply to this fork.
+
 Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
 ## T3 Connect (recommended)
