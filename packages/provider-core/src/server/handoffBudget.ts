@@ -184,6 +184,9 @@ export function historicalMessage(
       text = `Tool call: ${name} (arguments and result not included)`;
       break;
     }
+    case "file_search":
+      text = "File search (results not included)";
+      break;
     case "web_search":
       text = "Web search (results not included)";
       break;
@@ -280,7 +283,7 @@ export function historyCost(
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 // References carry no result, so they cannot stand in for the newest outcome.
-const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
+const REFERENCE_KINDS = new Set(["dynamic_tool", "file_search", "web_search"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;

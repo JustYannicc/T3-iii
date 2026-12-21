@@ -416,6 +416,7 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
   "assistant_message",
   "command_execution",
   "dynamic_tool",
+  "file_search",
   "web_search",
   "error",
   "run_interrupt_result",
@@ -445,6 +446,10 @@ function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
     case "dynamic_tool": {
       const { output: _output, ...tool } = item;
       return { ...tool, input: null };
+    }
+    case "file_search": {
+      const { pattern: _pattern, results: _results, ...search } = item;
+      return { ...search, title: null };
     }
     case "web_search": {
       const { patterns: _patterns, results: _results, ...search } = item;

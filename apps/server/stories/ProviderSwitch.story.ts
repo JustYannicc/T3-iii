@@ -88,6 +88,15 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       ),
       Story.emit(
         Provider.turnItem(t1, {
+          id: "acp-grep",
+          type: "file_search",
+          status: "completed",
+          pattern: "private-query",
+          results: [{ fileName: "private-file", preview: "private-preview" }],
+        }),
+      ),
+      Story.emit(
+        Provider.turnItem(t1, {
           id: "web-fetch",
           type: "web_search",
           status: "completed",
@@ -105,7 +114,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.succeed(codex.unloadThread),
       Story.turnStarts(
         t1,
-        /Read.*Grep.*mcp__docs__search.*web_search.*Found leak in cache\.ts.*patch cache\.ts/s,
+        /Read.*Grep.*mcp__docs__search.*file_search.*web_search.*Found leak in cache\.ts.*patch cache\.ts/s,
         {
           provider: claude,
           model: "claude-sonnet-4-6",

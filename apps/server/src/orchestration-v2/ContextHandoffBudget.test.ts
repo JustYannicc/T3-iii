@@ -310,18 +310,26 @@ describe("handoff budget", () => {
         patterns: ["private query"],
         results: [{ url: "https://example.com/docs", snippet: "page body" }],
       });
+      const grep = historicalMessage({
+        ...item("grep", 1),
+        type: "file_search",
+        title: "Searched private query",
+        pattern: "private query",
+      });
       assert.isNotNull(tool);
       assert.isNotNull(fetch);
+      assert.isNotNull(grep);
+      assert.notInclude(grep.text, "private");
       assert.notInclude(tool.text, "private");
       assert.equal(fetch.text, "Web search (results not included)");
       const selected = selectHistory({
-        messages: [user(1, "Test"), check, tool, fetch, assistant(1, "Done")],
+        messages: [user(1, "Test"), check, tool, fetch, grep, assistant(1, "Done")],
         coverage: "run 1",
         budget: 2_400,
       });
       assert.include(selected.messages, check);
-      assert.deepEqual(selected.omittedItemIds, [tool.itemId, fetch.itemId]);
-      assert.equal(selected.omittedItems, 2);
+      assert.deepEqual(selected.omittedItemIds, [tool.itemId, fetch.itemId, grep.itemId]);
+      assert.equal(selected.omittedItems, 3);
       assert.isAtMost(historyCost(selected.messages, selected.context), 2_400);
     });
 
