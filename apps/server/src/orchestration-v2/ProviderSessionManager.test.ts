@@ -34,7 +34,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
-import { HttpServer } from "effect/http";
+import { HttpClient, HttpServer } from "effect/http";
 
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
@@ -46,6 +46,10 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2051,13 +2055,29 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close",
+  "ProviderSessionManagerV2 keeps the MCP credential through a gateway edit and revokes it on close",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const mcpConfigs = yield* Ref.make<
         ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
       >([]);
+      const settingsLayer = ServerSettings.layerTest({ mcpGatewayEnabled: true });
+      const gatewayLayer = McpGateway.layer.pipe(
+        Layer.provide(McpClientOAuth.layer),
+        Layer.provide(ServerSecretStore.layer),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-gateway-edit-" })),
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("Unexpected network request")),
+            ),
+          ),
+        ),
+      );
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2071,15 +2091,10 @@ it.effect(
           threadId,
         });
 
-        yield* eventSink.write({
-          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-        });
-        yield* manager.open({
-          threadId,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
+        const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+        yield* eventSink.write({ events: [created] });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const runtime = yield* open;
 
         const captured = (yield* Ref.get(mcpConfigs))[0];
         assert.isDefined(captured);
@@ -2097,7 +2112,47 @@ it.effect(
 
         assert.isFalse(yield* captured!.hasPendingWake!);
 
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const gateway = yield* McpGateway.McpGateway;
+        const thread = created.payload;
+        const edit = (url: string) =>
+          settings.updateProjectMcpServer(thread.projectId, "logs", {
+            enabled: true,
+            transport: { type: "http", url, headers: [], oauth: { clientId: "test" } },
+          });
+        yield* edit("https://logs.example/mcp");
+        assert.strictEqual(yield* open, runtime);
+        const refresh = captured!.refreshGatewayTools!;
+        assert.equal(yield* refresh(thread, Effect.succeed(true)), "blocked");
+        assert.isFalse(yield* gateway.routes(threadId, "logs"));
+        const updated = yield* refresh(thread, Effect.succeed(false));
+        assert(updated && updated !== "blocked");
+        assert.isTrue(updated.mcpProject?.servers.has("logs"));
+        assert.include(updated.tools?.servers[0]?.transport, {
+          url: `${captured!.endpoint}/up/logs`,
+        });
+        assert.strictEqual(
+          yield* updated.refreshGatewayTools!(thread, Effect.succeed(true)),
+          updated,
+        );
+
+        // A different upstream keeps the same provider-facing URL.
+        const moved = "https://logs.example/v2";
+        yield* edit(moved);
+        const next = yield* updated.refreshGatewayTools!(thread, Effect.succeed(false));
+        assert(next && next !== "blocked");
+        assert.equal(next.providerSessionId, captured!.providerSessionId);
+        assert.notEqual(next.gatewayRevision, updated.gatewayRevision);
+        assert.equal(
+          (yield* gateway.signInTarget(threadId, modelSelection.instanceId, "logs"))?.transport.url,
+          moved,
+        );
+        assert.isUndefined(
+          yield* gateway.signInTarget(threadId, ProviderInstanceId.make("other"), "logs"),
+        );
+
         yield* manager.close(providerSessionId);
+        assert.isFalse(yield* gateway.routes(threadId, "logs"));
         assert.isUndefined(yield* mcpSessions.read(threadId));
         assert.isUndefined(yield* registry.resolve(token!));
       });
@@ -2108,7 +2163,8 @@ it.effect(
             state,
             idleTimeoutMs: 1_000,
             mcpConfigs,
-          }),
+            serverSettingsLayer: settingsLayer,
+          }).pipe(Layer.provideMerge(Layer.merge(settingsLayer, gatewayLayer))),
         ),
       );
     }),

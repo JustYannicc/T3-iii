@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
   ResolvedMcpServer,
@@ -69,6 +70,13 @@ export interface McpProviderSessionConfig {
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** True while a delegated task this thread started will wake it with its result. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
+  /** Changed upstreams can keep the same provider-facing URL. */
+  readonly gatewayRevision?: number;
+  /** Rebinding ends live relays, so check for process-owned work before applying an edit. */
+  readonly refreshGatewayTools?: (
+    thread: OrchestrationV2AppThread,
+    hasPendingWork: Effect.Effect<boolean>,
+  ) => Effect.Effect<McpProviderSessionConfig | "blocked" | undefined>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
   readonly mcpProject?:

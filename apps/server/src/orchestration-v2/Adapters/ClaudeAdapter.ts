@@ -4257,6 +4257,7 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
     readonly sdkSettings?: ClaudeSdkSettings;
+    readonly gatewayRevision?: number | undefined;
     /** `runtimePolicyEnvironmentKey`: a process keeps the variables it started with. */
     readonly environmentKey?: string;
   },
@@ -4273,6 +4274,7 @@ export function claudeEffectiveQueryPolicyKey(
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
     mcpServers: mcpOverrides.mcpServers,
+    gatewayRevision: mcpOverrides.gatewayRevision,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
   });
@@ -15454,7 +15456,35 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
-          const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          let mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          if (
+            mcpSession?.refreshGatewayTools &&
+            mcpSession.providerInstanceId === adapterOptions.instanceId &&
+            !isClaudeProviderContinuationTurn(turnInput)
+          ) {
+            const refreshed = yield* mcpSession.refreshGatewayTools(
+              turnInput.appThread,
+              Effect.gen(function* () {
+                const live = yield* Ref.get(queryContext);
+                if (!live || live.stopping) return false;
+                const id = live.nativeThreadId;
+                return (
+                  scheduledWakeupsByNativeThread.has(id) ||
+                  sessionCronsByNativeThread.has(id) ||
+                  heldTurnNotificationsByNativeThread.has(id) ||
+                  (yield* liveProcessRunsBackgroundWork(live)) ||
+                  (yield* owedWakeTasksForNativeThread(id)).length > 0 ||
+                  (yield* holdsBufferedWake(
+                    id,
+                    (yield* Ref.get(wakeBuffers)).get(id)?.messages ?? [],
+                  ))
+                );
+              }),
+            );
+            if (refreshed === "blocked")
+              return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
+            mcpSession = refreshed;
+          }
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = (hookInput) =>
@@ -15487,11 +15517,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           const openedQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
-            { ...mcpOverrides, environmentKey },
+            { ...mcpOverrides, environmentKey, gatewayRevision: mcpSession?.gatewayRevision },
             turnInput.runtimePolicy.workspace,
           );
           const queryPolicyKeyWithoutWorkspace = claudeEffectiveQueryPolicyKey(queryPolicy, {
             ...mcpOverrides,
+            gatewayRevision: mcpSession?.gatewayRevision,
             environmentKey,
           });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);

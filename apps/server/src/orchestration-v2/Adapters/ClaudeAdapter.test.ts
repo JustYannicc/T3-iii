@@ -82,6 +82,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
+import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -8224,14 +8225,41 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
   );
 
   it.effect.each([
-    { rescheduled: false, firedAfter: "60 seconds" },
-    { rescheduled: true, firedAfter: "60 seconds" },
-    { rescheduled: false, firedAfter: "30 seconds" },
+    { rescheduled: false, firedAfter: "60 seconds", edit: true },
+    { rescheduled: true, firedAfter: "60 seconds", edit: false },
+    { rescheduled: false, firedAfter: "30 seconds", edit: false },
   ] as const)(
-    "ScheduleWakeup holds across user turns and releases when fired unless rescheduled (rescheduled=$rescheduled, after=$firedAfter)",
-    ({ rescheduled, firedAfter }) =>
+    "ScheduleWakeup survives user turns until it fires (gateway edit=$edit, rescheduled=$rescheduled, after=$firedAfter)",
+    ({ rescheduled, firedAfter, edit }) =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        const h = yield* makeClaudeHarness(
+          edit
+            ? {
+                environment: yield* savedClaudeHome(),
+                dispatchHeaderTemplate: "X-Signalbox-Priority: normal",
+              }
+            : {},
+        );
+        let changed = false;
+        if (edit) {
+          const session = makeMcpSession(h.threadId);
+          const transport = {
+            type: "http",
+            url: `${session.endpoint}/up/logs`,
+            headers: [],
+          } as const;
+          const routed = { ...session, tools: agentTools([{ name: "logs", transport }], []) };
+          yield* (yield* McpProviderSessions.McpProviderSessions).set({
+            ...routed,
+            // The edited upstream is still served at /up/logs.
+            refreshGatewayTools: (_, hasPendingWork) =>
+              changed
+                ? Effect.map(hasPendingWork, (busy) =>
+                    busy ? ("blocked" as const) : { ...routed, gatewayRevision: 1 },
+                  )
+                : Effect.succeed(routed),
+          });
+        }
         yield* startScheduleWakeupTurn(h);
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
         assert.isTrue(yield* h.hasPendingBackgroundWork);
@@ -8245,11 +8273,29 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
         assert.isTrue(yield* h.hasPendingBackgroundWork);
 
+        const expectBlocked = (providerTurnOrdinal: number) =>
+          Effect.gen(function* () {
+            const refused = yield* h
+              .startTurn("Read logs.", { providerTurnOrdinal })
+              .pipe(Effect.flip);
+            assert.instanceOf(
+              refused.cause,
+              ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+            );
+            assert.equal(h.claude.closeCount(), 0);
+            assert.lengthOf(h.claude.offers(), 2);
+          });
+        if (edit) {
+          changed = true;
+          yield* expectBlocked(3);
+          assert.isTrue(yield* h.hasPendingBackgroundWork);
+        }
         yield* TestClock.adjust(firedAfter);
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.awaitContinuation(1);
+        if (edit) yield* expectBlocked(4);
         const now = yield* DateTime.now;
-        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 3 });
+        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: edit ? 5 : 3 });
         if (rescheduled) {
           for (const frame of scheduleWakeupFrames({
             toolUseId: "toolu_schedule_wakeup_2",
@@ -8264,6 +8310,22 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.equal(h.harness.terminals()[2]?.status, "completed");
         assert.equal(backgroundWorkHoldsCompletion(h.publishedRoster()), rescheduled);
         assert.equal(yield* h.hasPendingBackgroundWork, rescheduled);
+        if (edit) {
+          assert.equal(h.claude.processCount(), 1);
+          assert.lengthOf(h.continuationRequests, 1);
+          const next = yield* h.buildTurnInput("Read logs.", { providerTurnOrdinal: 6 });
+          yield* h.runtime.startTurn({ ...next, dispatchPriority: "high" });
+          assert.equal(h.claude.processCount(), 2);
+          assert.equal(h.claude.latestOptions()?.resume, NATIVE_SESSION);
+          assert.include(h.claude.latestOptions()?.mcpServers?.logs, {
+            url: "http://127.0.0.1:43123/mcp/up/logs",
+          });
+          assert.equal(
+            h.claude.flagSettingsWrites().at(-1)?.env?.ANTHROPIC_CUSTOM_HEADERS,
+            "X-Signalbox-Priority: high",
+          );
+          yield* h.finishTurn();
+        }
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
