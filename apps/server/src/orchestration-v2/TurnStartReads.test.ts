@@ -500,6 +500,32 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
+      yield* store.apply({
+        id: EventId.make("attachment:fetch-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:fetch"),
+          type: "web_search",
+          title: "WebFetch https://example.com/docs",
+          patterns: ["search text"],
+          results: [{ url: "https://example.com/docs", snippet: "page body" }],
+        },
+      });
+      const switchItems = yield* store.getProviderSwitchHistory(threadId, [oldRunId]);
+      const tool = switchItems.find((entry) => entry.id === "attachment:recording");
+      assert.ok(tool && !("skipped" in tool) && tool.type === "dynamic_tool");
+      assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");
+      assert.isNull(tool.input);
+      assert.isUndefined(tool.output);
+      const fetch = switchItems.find((entry) => entry.id === "attachment:fetch");
+      assert.ok(fetch && !("skipped" in fetch) && fetch.type === "web_search");
+      assert.isNull(fetch.title);
+      assert.isUndefined(fetch.patterns);
+      assert.isUndefined(fetch.results);
       assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
         "answer-document",
         "answer-image",

@@ -74,6 +74,27 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     const t1 = Thread.ref("round-trip-switch");
     return story(
       Story.runningTurn(t1, "investigate memory leak"),
+      ...["Read", "Grep", "mcp__docs__search"].map((toolName, index) =>
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: `tool-${index}`,
+            type: "dynamic_tool",
+            status: "completed",
+            toolName,
+            input: { query: "private-input" },
+            output: "private-output",
+          }),
+        ),
+      ),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "web-fetch",
+          type: "web_search",
+          status: "completed",
+          patterns: ["private-pattern"],
+          results: [{ url: "https://private-url.invalid", snippet: "private-snippet" }],
+        }),
+      ),
       Story.emit(Provider.assistantMessage(t1, "Found leak in cache.ts")),
       Story.emit(Provider.turnCompleted(t1)),
 
@@ -82,9 +103,24 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.when(Thread.send(t1, "patch cache.ts")),
       Story.call(codex.unloadThread, { threadId: t1 }),
       Story.succeed(codex.unloadThread),
-      Story.turnStarts(t1, /Found leak in cache\.ts[\s\S]*patch cache\.ts/, {
-        provider: claude,
-        model: "claude-sonnet-4-6",
+      Story.turnStarts(
+        t1,
+        /Read.*Grep.*mcp__docs__search.*web_search.*Found leak in cache\.ts.*patch cache\.ts/s,
+        {
+          provider: claude,
+          model: "claude-sonnet-4-6",
+        },
+      ),
+      Story.projection(t1, ({ contextHandoffs, turnItems, runs }) => {
+        const handoff = contextHandoffs.at(-1)!;
+        assert.deepEqual(
+          handoff.history?.messages.map((message) => message.itemId),
+          turnItems
+            .filter((item) => item.runId === runs[0]?.id && item.type !== "checkpoint")
+            .map((item) => item.id),
+        );
+        assert.equal(handoff.history?.omittedItems, 0);
+        assert.notInclude(JSON.stringify(handoff), "private-");
       }),
       Story.emit(Provider.assistantMessage(t1, "Patched cache.ts cleanly")),
       Story.emit(Provider.turnCompleted(t1)),

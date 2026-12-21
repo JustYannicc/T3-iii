@@ -294,6 +294,36 @@ describe("handoff budget", () => {
       assert.isFalse(compact([image]).compactionCommand);
     });
 
+    it("keeps the newest command result ahead of later tool references under pressure", () => {
+      const check = command(1, 1, "ok".repeat(450));
+      const read = historicalMessage({
+        ...item("read", 1),
+        type: "dynamic_tool",
+        toolName: "Read private-file.txt",
+        input: { path: "private-file.txt" },
+      });
+      const fetch = historicalMessage({
+        ...item("fetch", 1),
+        type: "web_search",
+        title: "WebFetch",
+        patterns: ["private query"],
+        results: [{ url: "https://example.com/docs", snippet: "page body" }],
+      });
+      assert.isNotNull(read);
+      assert.isNotNull(fetch);
+      assert.notInclude(read.text, "private-file");
+      assert.equal(fetch.text, "Web search (results not included)");
+      const selected = selectHistory({
+        messages: [user(1, "Test"), check, read, fetch, assistant(1, "Done")],
+        coverage: "run 1",
+        budget: 2_400,
+      });
+      assert.include(selected.messages, check);
+      assert.deepEqual(selected.omittedItemIds, [read.itemId, fetch.itemId]);
+      assert.equal(selected.omittedItems, 2);
+      assert.isAtMost(historyCost(selected.messages, selected.context), 2_400);
+    });
+
     it("keeps the last file change when a later command and conversation fill the budget", () => {
       const paths = Array.from({ length: 24 }, (_, i) => `src/file${i}.ts`);
       const edit: OrchestrationV2HistoricalMessage = {

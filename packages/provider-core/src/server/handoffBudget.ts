@@ -172,6 +172,16 @@ export function historicalMessage(
         item.output ?? "",
       ].join("\n");
       break;
+    case "dynamic_tool": {
+      // ACP can put a free-form title containing arguments in toolName.
+      const name =
+        item.toolName && /^[a-zA-Z0-9_.-]{1,128}$/.test(item.toolName) ? item.toolName : "unknown";
+      text = `Tool call: ${name} (arguments and result not included)`;
+      break;
+    }
+    case "web_search":
+      text = "Web search (results not included)";
+      break;
     case "error":
       text = item.failure.message;
       break;
@@ -264,6 +274,8 @@ export function historyCost(
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+// References carry no result, so they cannot stand in for the newest outcome.
+const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -325,7 +337,9 @@ export function selectHistory(input: {
   tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
-  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  tryAdd(
+    messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
+  );
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
