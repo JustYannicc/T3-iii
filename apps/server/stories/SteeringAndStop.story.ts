@@ -331,6 +331,38 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  for (const delivery of ["send", "promote"] as const) {
+    it.effect(`keeps the active Codex goal running on /goal edit with text (${delivery})`, () => {
+      const initialGoal = {
+        objective: "Finish the tests",
+        status: "active",
+        tokensUsed: 42,
+      } as const;
+      const withGoal = Story.make({
+        name: "goal-edit",
+        providers: { custom: { driver: "codex", initialGoal } },
+      });
+      const thread = Thread.ref("goal-edit");
+      const edit = "/goal edit Add a regression test";
+      return withGoal(
+        Story.runningTurn(thread, "first"),
+        Story.when(Thread.queue(thread, "ordinary")),
+        delivery === "send"
+          ? Story.when(Thread.send(thread, edit, { deliveryIntent: "auto" }))
+          : Story.when(Thread.queue(thread, edit), Thread.promoteQueued(thread, 1)),
+        Story.projection(thread, (p) => {
+          assert.isFalse(p.turnItems.some((item) => item.type === "run_interrupt_request"));
+          assert.deepEqual(p.providerThreads[0]?.goal, initialGoal);
+        }),
+        Story.runs(thread, ["running", "queued", "queued"]),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, delivery === "send" ? "ordinary" : edit),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, delivery === "send" ? edit : "ordinary"),
+      );
+    });
+  }
+
   it.effect(
     "moves a promoted message that needs its own turn to the front instead of steering",
     () => {

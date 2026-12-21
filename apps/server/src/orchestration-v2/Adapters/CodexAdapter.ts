@@ -1,3 +1,4 @@
+import { nativeGoalCommand } from "./nativeGoalCommand.ts";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { CodexTurnRoutes } from "../../usage/CodexTurnRoutes.ts";
 import {
@@ -239,16 +240,6 @@ const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 type CodexFileChangeKinds = Readonly<
   Record<string, CodexSchema.V2ItemStartedNotification__PatchChangeKind>
 >;
-
-// Codex cannot edit a goal; setting "edit <text>" would replace the current one.
-function parseCodexGoalCommand(
-  message: Parameters<typeof parseGoalCommand>[0],
-): OrchestrationV2GoalCommand | null {
-  const command = parseGoalCommand(message);
-  return command?.type === "set" && /^edit\s/iu.test(command.objective)
-    ? { type: "show" }
-    : command;
-}
 
 // Always quoted, so whitespace in a path stays inside its token.
 function quotedPatchPath(path: string): string {
@@ -10136,7 +10127,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           startTurn: (turnInput) => {
             const continuation =
               turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
-            const goalCommand = !continuation ? parseCodexGoalCommand(turnInput.message) : null;
+            const goalCommand = continuation
+              ? null
+              : nativeGoalCommand(CODEX_PROVIDER, parseGoalCommand(turnInput.message));
             if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
             const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {

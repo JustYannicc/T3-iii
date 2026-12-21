@@ -30,6 +30,7 @@ export interface StoryProviderConfig {
     readonly threads?: Partial<OrchestrationV2ProviderCapabilities["threads"]>;
     readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
   };
+  readonly initialGoal?: OrchestrationV2ProviderThread["goal"];
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
@@ -139,6 +140,7 @@ export const make = (input: {
         },
         nativeConversationHeadRef: null,
         status: "idle",
+        ...(input.config.initialGoal === undefined ? {} : { goal: input.config.initialGoal }),
         firstRunOrdinal: null,
         lastRunOrdinal: null,
         handoffIds: [],
