@@ -768,6 +768,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
         sessionGenerationAtom: () => sessionGenerationAtom,
         visit: {
           label: "wire-efficiency-visit",
+          permissionAtom: () => Atom.make(true),
           run: (_registry, value) =>
             Effect.sync(() => {
               dispatches.push(value.input);

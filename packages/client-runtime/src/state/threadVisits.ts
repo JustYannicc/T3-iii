@@ -1,4 +1,10 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -11,12 +17,13 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import * as EnvironmentRegistry from "../connection/registry.ts";
-import { visitThread, type VisitThreadInput } from "../operations/commands.ts";
+import type * as EnvironmentRegistry from "../connection/registry.ts";
+import { threadVisitCommand, type VisitThreadInput } from "../operations/commands.ts";
+import { isAuthorizationFailure } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
-import { type AtomCommand, runAtomCommand } from "./runtime.ts";
+import { type AtomCommand, runAtomCommand, runEnvironmentRpcCommand } from "./runtime.ts";
 import { selectThreadShell } from "./threadShell.ts";
 import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
@@ -53,7 +60,7 @@ export interface ThreadVisitTrackerOptions {
     { readonly environmentId: EnvironmentId; readonly input: VisitThreadInput },
     unknown,
     unknown
-  >;
+  > & { readonly permissionAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean> };
   /**
    * Servers without visit tracking leave `lastVisitedAt` undefined; a client
    * that keeps its own watermark for them records the visit here instead.
@@ -75,10 +82,11 @@ interface ThreadVisitTrackerHooks {
   readonly shell: () => VisitedShell | null;
   readonly sessionGeneration: () => number;
   readonly viewing: () => boolean;
+  readonly canVisit: () => boolean;
   /** Sends the visit; `done` hears whether the server accepted it. */
   readonly send: (
     target: { readonly environmentId: EnvironmentId; readonly input: VisitThreadInput },
-    done: (accepted: boolean) => void,
+    done: (failure?: Cause.Cause<unknown>) => void,
     onInvoked?: (generation: number) => void,
     onCancelled?: () => void,
   ) => void;
@@ -101,7 +109,8 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   // rewind leaves updatedAt untouched.
   let lastDispatchedUpdatedAt: string | null = null;
   let lastAcceptedUpdatedAt: string | null = null;
-  let retryPending = false;
+  let retryPending: false | "denied" | "failed" = false;
+  let lostPermissionSinceDispatch = false;
   let pendingOpenConfirmation: {
     readonly openedAtBefore: number | null;
     readonly alreadySeenBefore: boolean;
@@ -170,6 +179,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     lastDispatchedUpdatedAt = visitedAt;
     lastDispatchAt = hooks.now();
     lastDispatchGeneration = hooks.sessionGeneration();
+    lostPermissionSinceDispatch = false;
     hooks.send(
       {
         environmentId: shell.environmentId,
@@ -179,9 +189,9 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
           ...(opened ? { opened: true } : {}),
         },
       },
-      (accepted) => {
+      (failure) => {
         if (!active) return;
-        if (accepted) {
+        if (failure === undefined) {
           accept(requestVisitedAt);
           return;
         }
@@ -199,7 +209,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
           openPending = true;
           pendingOpenConfirmation = baseline;
         }
-        retryPending = true;
+        retryPending = isAuthorizationFailure(failure) ? "denied" : "failed";
         onShell(currentShell);
       },
       (generation) => {
@@ -221,6 +231,8 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
 
   const onShell = (shell: VisitedShell | null) => {
     clearTimer();
+    const canVisit = hooks.canVisit();
+    if (!canVisit) lostPermissionSinceDispatch = true;
     if (shell === null) return;
     if (!hooks.viewing()) return;
 
@@ -261,8 +273,14 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
         retryPending = false;
       }
     }
-    // A rejected visit waits for a new session, even if streaming changes the shell.
-    if (retryPending && hooks.sessionGeneration() === lastDispatchGeneration) return;
+    if (!canVisit) return;
+    // Only an authorization denial can retry on a fresh grant without reconnecting.
+    if (
+      retryPending &&
+      hooks.sessionGeneration() === lastDispatchGeneration &&
+      !(retryPending === "denied" && lostPermissionSinceDispatch)
+    )
+      return;
     const elapsed = hooks.now() - lastDispatchAt;
     if (retryPending && elapsed < VISIT_RETRY_THROTTLE_MS) {
       cancelTimer = hooks.schedule(VISIT_RETRY_THROTTLE_MS - elapsed, () => onShell(hooks.shell()));
@@ -351,6 +369,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       const shellAtom = options.threadShellAtom(ref);
       const sessionGenerationAtom = options.sessionGenerationAtom(ref.environmentId);
       const { viewingAtom } = options;
+      const permissionAtom = options.visit.permissionAtom(ref.environmentId);
       const tracker = startThreadVisitTracker({
         ref,
         threadOpens: options.threadOpens,
@@ -364,10 +383,11 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         },
         shell: () => registry.get(shellAtom),
         sessionGeneration: () => registry.get(sessionGenerationAtom),
+        canVisit: () => registry.get(permissionAtom),
         viewing: () => viewingAtom === undefined || registry.get(viewingAtom),
         send: (target, done) => {
           void runAtomCommand(registry, options.visit, target, { reportFailure: false }).then(
-            (result) => done(!AsyncResult.isFailure(result)),
+            (result) => done(AsyncResult.isFailure(result) ? result.cause : undefined),
           );
         },
         markLocalVisit: options.markLocalVisit,
@@ -377,6 +397,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       // state on every streaming tick.
       get.subscribe(shellAtom, tracker.update, { immediate: true });
       get.subscribe(sessionGenerationAtom, tracker.update);
+      get.subscribe(permissionAtom, tracker.update);
       if (viewingAtom) get.subscribe(viewingAtom, tracker.update);
     }).pipe(Atom.withLabel(`thread-visit-tracker:${key}`));
   });
@@ -413,11 +434,14 @@ const sameValue = <A>(left: A, right: A) => left === right;
 const make = Effect.gen(function* () {
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
-  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const threadOpens = yield* ThreadOpens;
   const viewing = yield* Effect.serviceOption(ThreadViewing);
   // Visits already sent belong to the service, not the thread: leaving it does not cancel one.
-  const runSent = yield* FiberSet.makeRuntime<SecureRandom.SecureRandom>();
+  const runSent = yield* FiberSet.makeRuntime<
+    | SecureRandom.SecureRandom
+    | EnvironmentRegistry.EnvironmentRegistry
+    | EnvironmentSessions.EnvironmentSessions
+  >();
   return ThreadVisits.of({
     track: Effect.fn("ThreadVisits.track")(function* (ref) {
       const clock = yield* Clock.Clock;
@@ -426,6 +450,7 @@ const make = Effect.gen(function* () {
       const latest = {
         shell: null as VisitedShell | null,
         generation: 0,
+        canVisit: false,
         viewing: Option.isNone(viewing),
       };
       const tracker = startThreadVisitTracker({
@@ -434,6 +459,7 @@ const make = Effect.gen(function* () {
         shell: () => latest.shell,
         sessionGeneration: () => latest.generation,
         viewing: () => latest.viewing,
+        canVisit: () => latest.canVisit,
         now: () => clock.currentTimeMillisUnsafe(),
         schedule: (delayMs, run) => {
           const timer = runTracked(
@@ -457,16 +483,23 @@ const make = Effect.gen(function* () {
               ),
               Effect.andThen((generation) =>
                 Effect.sync(() => {
-                  if (!latest.viewing) {
+                  if (!latest.viewing || !latest.canVisit) {
                     onCancelled?.();
                     return;
                   }
                   latest.generation = Math.max(latest.generation, generation);
                   onInvoked?.(latest.generation);
                   runSent(
-                    registry.run(target.environmentId, visitThread(target.input)).pipe(
+                    threadVisitCommand(target.input).pipe(
+                      Effect.flatMap((command) =>
+                        runEnvironmentRpcCommand(
+                          target.environmentId,
+                          ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+                          command,
+                        ),
+                      ),
                       Effect.exit,
-                      Effect.map((exit) => done(Exit.isSuccess(exit))),
+                      Effect.map((exit) => done(Exit.isFailure(exit) ? exit.cause : undefined)),
                     ),
                   );
                 }),
@@ -495,6 +528,16 @@ const make = Effect.gen(function* () {
               ),
             (shell) => {
               latest.shell = shell;
+            },
+          ),
+          follow(
+            sessions.permissionChanges(
+              ref.environmentId,
+              ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+              { type: "thread.visit" },
+            ),
+            (allowed) => {
+              latest.canVisit = allowed;
             },
           ),
           follow(sessions.sessionGeneration(ref.environmentId), (generation) => {
