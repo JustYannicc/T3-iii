@@ -1,3 +1,4 @@
+import { nativeGoalCommand } from "./Adapters/nativeGoalCommand.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import type {
@@ -8761,10 +8762,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
-      parsedGoalCommand === null ||
-      (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
+      parsedGoalCommand === null
         ? null
-        : parsedGoalCommand;
+        : nativeGoalCommand(
+            yield* goalDriverFor(command, modelSelection.instanceId),
+            parsedGoalCommand,
+          );
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
       goalCommand === null
@@ -13941,10 +13944,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const modelSelection = queuedRunModelSelection(projection, queuedRun);
     const parsedGoalCommand = parseGoalCommand(queuedMessage);
     const goalCommand =
-      parsedGoalCommand === null ||
-      (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
+      parsedGoalCommand === null
         ? null
-        : parsedGoalCommand;
+        : nativeGoalCommand(
+            yield* goalDriverFor(command, modelSelection.instanceId),
+            parsedGoalCommand,
+          );
     const target = projection.runs.find((run) => run.id === command.targetRunId);
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
