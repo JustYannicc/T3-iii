@@ -2127,6 +2127,8 @@ it.effect(
         assert.isFalse(yield* gateway.routes(threadId, "logs"));
         const updated = yield* refresh(thread, Effect.succeed(false));
         assert(updated && updated !== "blocked");
+        // The adapter may have read the previous hook just before the refresh acquired the lock.
+        assert.strictEqual(yield* refresh(thread, Effect.succeed(false)), updated);
         assert.isTrue(updated.mcpProject?.servers.has("logs"));
         assert.include(updated.tools?.servers[0]?.transport, {
           url: `${captured!.endpoint}/up/logs`,
@@ -2151,6 +2153,15 @@ it.effect(
           yield* gateway.signInTarget(threadId, ProviderInstanceId.make("other"), "logs"),
         );
 
+        for (const other of [
+          { ...next, providerInstanceId: ProviderInstanceId.make("other") },
+          { ...next, providerSessionId: "replaced" },
+        ]) {
+          yield* mcpSessions.set(other);
+          assert.isUndefined(yield* refresh(thread, Effect.succeed(false)));
+          assert.strictEqual(yield* mcpSessions.read(threadId), other);
+        }
+        yield* mcpSessions.set(next);
         yield* manager.close(providerSessionId);
         assert.isFalse(yield* gateway.routes(threadId, "logs"));
         assert.isUndefined(yield* mcpSessions.read(threadId));

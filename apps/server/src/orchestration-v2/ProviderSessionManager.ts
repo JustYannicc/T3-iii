@@ -825,7 +825,10 @@ export const layerWithOptions = (
         },
       );
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
-      const gatewayHooks = (threadId: ThreadId, fingerprint: string | undefined) => {
+      const gatewayHooks = (
+        { threadId, providerInstanceId, providerSessionId }: McpProviderSessionConfig,
+        fingerprint: string | undefined,
+      ) => {
         if (Option.isNone(mcpGateway)) return {};
         const refreshGatewayTools = Effect.fn("ProviderSessionManagerV2.refreshGatewayTools")(
           function* (
@@ -833,8 +836,15 @@ export const layerWithOptions = (
             hasPendingWork: Effect.Effect<boolean>,
           ): Effect.fn.Return<McpProviderSessionConfig | "blocked" | undefined> {
             const session = yield* mcpSessions.read(threadId);
-            if (thread.id !== threadId || session?.refreshGatewayTools !== refreshGatewayTools)
+            if (
+              thread.id !== threadId ||
+              session?.providerInstanceId !== providerInstanceId ||
+              session.providerSessionId !== providerSessionId
+            )
               return undefined;
+            // Another prepare won the lock. Keep its routes instead of replaying an older snapshot.
+            if (session.refreshGatewayTools !== refreshGatewayTools)
+              return (yield* hasPendingWork) ? "blocked" : session;
             if (Option.isNone(serverSettings)) return session;
             const settings = yield* serverSettings.value.getSettings.pipe(
               Effect.orElseSucceed(() => undefined),
@@ -856,7 +866,7 @@ export const layerWithOptions = (
               ...session,
               mcpProject,
               gatewayRevision: (session.gatewayRevision ?? 0) + 1,
-              ...gatewayHooks(threadId, configured.fingerprint),
+              ...gatewayHooks(session, configured.fingerprint),
               tools: yield* routeThroughGateway(session, tools, settings.mcpGatewayEnabled),
             };
             yield* mcpSessions.set(updated);
@@ -944,7 +954,7 @@ export const layerWithOptions = (
                   yield* mcpSessions.set({
                     ...existing,
                     mcpProject,
-                    ...gatewayHooks(threadId, routedFingerprint),
+                    ...gatewayHooks(existing, routedFingerprint),
                     tools: yield* routeThroughGateway(existing, tools, mcpGatewayEnabled),
                   });
                 }).pipe(
@@ -979,7 +989,7 @@ export const layerWithOptions = (
               ...credential.config,
               subagent,
               mcpProject,
-              ...gatewayHooks(threadId, routedFingerprint),
+              ...gatewayHooks(credential.config, routedFingerprint),
               tools: yield* routeThroughGateway(credential.config, tools, mcpGatewayEnabled),
               hasPendingWake: projectionStore
                 .getThreadRecords(threadId, ["runs", "subagents"])

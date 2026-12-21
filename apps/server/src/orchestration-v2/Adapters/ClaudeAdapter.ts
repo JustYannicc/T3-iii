@@ -929,7 +929,7 @@ export class ClaudeBackgroundWorkBlocksQueryReplacementError extends Schema.Tagg
   {},
 ) {
   override get message(): string {
-    return "Claude is still running background agents or commands, and this model or setting change would end them. Wait for them to finish, or press Stop, then send the message again.";
+    return "This change would interrupt Claude's background work, including any scheduled wakeups or recurring jobs. Wait for the work to finish or press Stop, then send the message again.";
   }
 }
 
@@ -966,6 +966,9 @@ const isClaudeConversationNotFound = (cause: Cause.Cause<ClaudeAgentSdkQueryRunn
 const isClaudeMcpRegistrationTimeoutError = Schema.is(ClaudeMcpRegistrationTimeoutError);
 const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
+);
+const isProviderAdapterSessionStoppedError = Schema.is(
+  ProviderAdapter.ProviderAdapterSessionStoppedError,
 );
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 const isProviderAdapterRollbackThreadError = Schema.is(
@@ -15457,11 +15460,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
           let mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          if (
-            mcpSession?.refreshGatewayTools &&
-            mcpSession.providerInstanceId === adapterOptions.instanceId &&
-            !isClaudeProviderContinuationTurn(turnInput)
-          ) {
+          const switchedInstance =
+            mcpSession && mcpSession.providerInstanceId !== adapterOptions.instanceId;
+          if (switchedInstance) mcpSession = undefined;
+          if (mcpSession?.refreshGatewayTools && !isClaudeProviderContinuationTurn(turnInput)) {
             const refreshed = yield* mcpSession.refreshGatewayTools(
               turnInput.appThread,
               Effect.gen(function* () {
@@ -15483,6 +15485,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             if (refreshed === "blocked")
               return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
+            if (!refreshed)
+              return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+                driver: CLAUDE_PROVIDER,
+              });
             mcpSession = refreshed;
           }
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
@@ -15551,6 +15557,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return existing;
           }
+          if (switchedInstance)
+            return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+              driver: CLAUDE_PROVIDER,
+            });
           // A changed folder list alone must not end background work, including a finished task
           // whose notification has not arrived yet; a later process picks the folders up.
           const queryPolicyKey =
@@ -16657,6 +16667,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     threadId: turnInput.threadId,
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
+                    ...(isProviderAdapterSessionStoppedError(cause)
+                      ? { refusedBeforePrompt: true }
+                      : {}),
                     cause,
                   }),
               ),

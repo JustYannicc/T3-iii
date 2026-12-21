@@ -5026,13 +5026,14 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 },
               },
             });
+            yield* sessions.set(makeMcpSession(h.threadId));
+            yield* h.startTurn("Read the logs");
             yield* sessions.set(
               makeMcpSession(h.threadId, {
                 providerInstanceId: ProviderInstanceId.make("codex"),
                 gatewaySignInRequired: () => Effect.succeed(false),
               }),
             );
-            yield* h.startTurn("Read the logs");
             yield* h.claude.emitAndWait(
               F.init({ mcp_servers: [{ name: "relayed", status: "needs-auth" }] }),
             );
@@ -5044,6 +5045,9 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               ]),
               [["relayed", true]],
             );
+            const refused = yield* h.startTurn("Read more logs").pipe(Effect.flip);
+            assert(refused._tag === "ProviderAdapterTurnStartError" && refused.refusedBeforePrompt);
+            assert.lengthOf(h.claude.offers(), 1);
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
@@ -8282,6 +8286,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
               refused.cause,
               ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
             );
+            assert.match(makeProviderFailure({ cause: refused }).message, /scheduled.*Stop.*send/i);
             assert.equal(h.claude.closeCount(), 0);
             assert.lengthOf(h.claude.offers(), 2);
           });
