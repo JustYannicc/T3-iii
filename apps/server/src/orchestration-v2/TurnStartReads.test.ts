@@ -527,9 +527,7 @@ it.effect.each(["sqlite"] as const)(
       });
       const switchItems = yield* store.getProviderSwitchHistory(threadId, [oldRunId]);
       const largeInput = switchItems.find((entry) => entry.id === largeInputId);
-      assert.ok(
-        largeInput && !("skipped" in largeInput) && largeInput.type === "command_execution",
-      );
+      assert.ok(largeInput && "type" in largeInput && largeInput.type === "command_execution");
       assert.equal(largeInput.input, "x".repeat(1_999) + "\n[truncated]");
       assert.equal(largeInput.title, largeInput.input);
       assert.equal(largeInput.output, "ok");
@@ -538,12 +536,12 @@ it.effect.each(["sqlite"] as const)(
       assert.equal(full.input, command);
       assert.equal(full.title, command);
       const tool = switchItems.find((entry) => entry.id === "attachment:recording");
-      assert.ok(tool && !("skipped" in tool) && tool.type === "dynamic_tool");
+      assert.ok(tool && "type" in tool && tool.type === "dynamic_tool");
       assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");
       assert.isNull(tool.input);
       assert.isUndefined(tool.output);
       const fetch = switchItems.find((entry) => entry.id === "attachment:fetch");
-      assert.ok(fetch && !("skipped" in fetch) && fetch.type === "web_search");
+      assert.ok(fetch && "type" in fetch && fetch.type === "web_search");
       assert.isNull(fetch.title);
       assert.isUndefined(fetch.patterns);
       assert.isUndefined(fetch.results);

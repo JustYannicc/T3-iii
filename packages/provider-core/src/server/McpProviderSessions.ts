@@ -383,16 +383,22 @@ const make = Effect.gen(function* () {
       (effect) => startupLock.withPermits(1)(effect),
     ),
     clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
-      return SubscriptionRef.updateSome(startup, (current) =>
-        current.view.some(matches)
-          ? Option.some(
-              withStartupEntries(
-                current,
-                current.entries.filter(({ failure }) => !matches(failure)),
-              ),
-            )
-          : Option.none(),
-      );
+      return SubscriptionRef.updateSome(startup, (current) => {
+        let changed = false;
+        const entries = current.entries.flatMap((entry) => {
+          const { instanceId, name, definedBy, projectId } = entry.failure;
+          const key = { instanceId, name, definedBy, projectId };
+          // A completed sign-in can belong to a thread hidden behind another thread's report.
+          const remaining = entry.reports.filter(({ status }) => !matches({ ...key, ...status }));
+          if (remaining.length === entry.reports.length) return [entry];
+          changed = true;
+          const reports = remaining.filter((report) => report.live);
+          return reports.length === 0
+            ? []
+            : [{ reports, failure: summarizeStartup(key, reports, entry.failure) }];
+        });
+        return changed ? Option.some(withStartupEntries(current, entries)) : Option.none();
+      });
     }),
     set: Effect.fn("McpProviderSessions.set")(function (config) {
       const update = Ref.update(store, (current) => {
