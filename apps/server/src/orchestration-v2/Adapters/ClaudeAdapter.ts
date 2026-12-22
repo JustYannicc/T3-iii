@@ -6066,6 +6066,7 @@ interface ClaudeLiveQueryContext {
   // A turn that had not attached when the CLI exited fails its start with this cause.
   exitCause: Cause.Cause<ClaudeAgentSdkQueryRunnerError> | undefined;
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
+  readonly subagentShellIds: Set<string>;
   // Subagents this process still ran when a replacement took over; only its exit can end them.
   handedOffSubagents: ReadonlySet<ActiveClaudeSubagent>;
   // The SDK's model ledger at the last result; only a fresh session starts at zero.
@@ -7200,7 +7201,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           >;
         }>({ userTurns: new Map(), reports: new Map() });
         const backgroundedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
-        const subagentShellNotices = new WeakSet<SDKMessage>();
         // Nested subagent completions notify their owner and never wake the root.
         const nestedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         const isNestedSubagentTask = (taskId: string) =>
@@ -11998,7 +11998,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Claude delivers a subagent-owned task's notice to that subagent, so no root turn replays it.
           const isPendingTaskNotification =
             isNotification &&
-            !subagentShellNotices.has(message) &&
+            Reflect.get(message, "owned_by_subagent") !== true &&
             (yield* isWakeEligibleOpaqueBackgroundTaskOnNativeThread(
               wakeInput.nativeThreadId,
               message.task_id,
@@ -12564,6 +12564,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return false;
             }
             const toolUseId = message.tool_use_id?.trim() || undefined;
+            // Older CLIs may mark the subagent owner only at launch.
+            const shells = (yield* Ref.get(queryContext))?.subagentShellIds;
+            if (Reflect.get(message, "owned_by_subagent") === true) shells?.add(message.task_id);
+            else shells?.delete(message.task_id);
             const originContext = input.activeContext;
             if (toolUseId !== undefined && originContext?.toolCalls.has(toolUseId) === true) {
               yield* Ref.update(taskOriginRunIds, (current) => {
@@ -12615,9 +12619,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return updated;
             });
             const turn = input.activeContext;
+            const owned =
+              (yield* Ref.get(queryContext))?.subagentShellIds.delete(message.task_id) ||
+              Reflect.get(message, "owned_by_subagent") === true;
             const notifiedTask =
               turn !== null &&
-              !subagentShellNotices.has(message) &&
+              !owned &&
               turn === (yield* Ref.get(activeTurn)) &&
               (yield* isWakeEligibleOpaqueBackgroundTaskOnNativeThread(
                 input.nativeThreadId,
@@ -12634,7 +12641,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               input.nativeThreadId,
               message.task_id,
             );
-            if (turn !== null && notifiedTask !== undefined) {
+            // A subagent's command belongs in the grouped report, but the root gets no separate wake for it.
+            if (
+              turn !== null &&
+              notifiedTask !== undefined &&
+              (notifiedTask.parentTaskId === undefined ||
+                !(yield* Ref.get(sessionSubagentsByTaskId)).has(notifiedTask.parentTaskId))
+            ) {
               let held = heldTurnNotificationsByNativeThread.get(input.nativeThreadId);
               if (held === undefined) {
                 held = new Map();
@@ -16050,6 +16063,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             stopping: false,
             exitCause: undefined,
             handedOffSubagents: new Set(),
+            subagentShellIds: new Set(),
             subagentsFromEarlierProcesses: new Set(
               [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].filter(
                 (subagent) => subagent.task.status === "running",
@@ -16080,7 +16094,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* markOpenedNativeThread(nativeThreadId);
           }
           const newestTaskRuns = new Map<string, string>();
-          const subagentShellIds = new Set<string>();
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
@@ -16095,33 +16108,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     // Run ids of one task sort in the order its runs opened, so an older one is late.
                     if (message.run_id < (newestTaskRuns.get(message.task_id) ?? "")) return;
                     newestTaskRuns.set(message.task_id, message.run_id);
-                  }
-                  // Some CLIs mark ownership only at launch. A shell owned by a subagent
-                  // can appear in a grouped report without owing the root its own wake.
-                  if (
-                    message.type === "system" &&
-                    message.subtype === "task_started" &&
-                    isClaudeNonSubagentTask(message)
-                  ) {
-                    if (Reflect.get(message, "owned_by_subagent") === true) {
-                      subagentShellIds.add(message.task_id);
-                    } else {
-                      subagentShellIds.delete(message.task_id);
-                    }
-                  }
-                  if (message.type === "system" && message.subtype === "task_notification") {
-                    const parent = (yield* taskForNotification(
-                      context.nativeThreadId,
-                      message.task_id,
-                    ))?.parentTaskId;
-                    if (
-                      subagentShellIds.delete(message.task_id) ||
-                      Reflect.get(message, "owned_by_subagent") === true ||
-                      (parent !== undefined &&
-                        (yield* Ref.get(sessionSubagentsByTaskId)).has(parent))
-                    ) {
-                      subagentShellNotices.add(message);
-                    }
                   }
                   let firstInit = false;
                   if (
