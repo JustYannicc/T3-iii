@@ -138,8 +138,10 @@ function PendingSecretRequestForm(props: {
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
+  const keepPaste = useRef<FillSecret | null>(null);
   const fill = useEffectEvent((value: string) => {
     if (inFlight.current || source !== null) return false;
+    if (item.keep !== undefined) return keepPaste.current?.(value) ?? false;
     const input = inputs.find(
       (candidate) => candidate.secret && !secretRequestValue(values, candidate.key),
     );
@@ -234,6 +236,7 @@ function PendingSecretRequestForm(props: {
       ) : null}
       {item.keep !== undefined ? (
         <KeepSecretRequestFields
+          pasteRef={keepPaste}
           environmentId={props.environmentId}
           item={item}
           send={send}

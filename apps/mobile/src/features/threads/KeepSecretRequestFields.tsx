@@ -21,7 +21,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthProvidersManageScope, type EnvironmentId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { View, type TextInputInstance } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -47,6 +47,7 @@ const PLAIN_TEXT_INPUT = {
 /** The body of a pending keep card: type a new key to keep, or lend one the provider already keeps. */
 export function KeepSecretRequestFields(props: {
   readonly environmentId: EnvironmentId;
+  readonly pasteRef: Ref<(value: string) => boolean>;
   readonly item: SecretRequestItem;
   /** Resolves false when the answer was not accepted. */
   readonly send: (reply: SecretRequestReply) => Promise<boolean>;
@@ -73,6 +74,14 @@ export function KeepSecretRequestFields(props: {
   // Each search's token; a reply to an older one is dropped.
   const searchRun = useRef(0);
   const nameRef = useRef<TextInputInstance>(null);
+
+  useImperativeHandle(props.pasteRef, () => (pasted) => {
+    if (disabled || value !== "") return false;
+    setMode("new");
+    setValue(pasted);
+    props.clearError();
+    return true;
+  });
 
   const nameValid = secretRequestAnswerInput(item, { type: "pick", name }) !== null;
   const keep = async (typed: string) => {

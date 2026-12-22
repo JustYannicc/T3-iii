@@ -97,9 +97,12 @@ export function SecretRequestHeader(props: {
     <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
       <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
       {props.labelFor === undefined ? (
-        <p className="flex-1 truncate text-sm font-medium text-foreground">{item.label}</p>
+        <p dir="auto" className="flex-1 truncate text-sm font-medium text-foreground">
+          {item.label}
+        </p>
       ) : (
         <label
+          dir="auto"
           htmlFor={props.labelFor}
           className="flex-1 truncate text-sm font-medium text-foreground"
         >
