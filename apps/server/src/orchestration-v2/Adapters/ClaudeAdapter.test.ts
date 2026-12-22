@@ -8451,6 +8451,147 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([false, true])("keeps both notices pending (later: %s)", (later) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const commandTaskId = "bxcazk1gd";
+      const commandToolUseId = "toolu_command_after_monitor";
+      const commandNotice = F.taskNotification({
+        taskId: commandTaskId,
+        toolUseId: commandToolUseId,
+        summary: 'Background command "Echo the token" completed (exit code 0)',
+        runId: "run-command",
+      });
+      yield* h.startTurn("Watch the monitor, run the command in background, then reply.");
+      yield* h.claude.emitAll([
+        F.taskStarted({
+          taskId: WAKE_TASK_ID,
+          toolUseId: WAKE_TOOL_USE_ID,
+          description: WAKE_TASK_DESCRIPTION,
+          isBackgrounded: true,
+          taskType: "local_bash",
+          runId: "run-monitor",
+        }),
+        F.taskStarted({
+          taskId: commandTaskId,
+          toolUseId: commandToolUseId,
+          description: "Echo the token",
+          isBackgrounded: true,
+          taskType: "local_bash",
+          runId: "run-command",
+        }),
+        F.taskNotification({
+          taskId: WAKE_TASK_ID,
+          toolUseId: WAKE_TOOL_USE_ID,
+          summary: WAKE_SUMMARY,
+          runId: "run-monitor",
+        }),
+        ...(later ? [] : [commandNotice]),
+        F.assistantText("one\ntwo\nthree"),
+        turnOneResult,
+      ]);
+      yield* h.awaitTerminal(1);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      // Claude Code answers queued items one turn each; Monitor events name no run.
+      for (const ordinal of [2, 3]) {
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        yield* h.claude.emitAndWait(F.assistantText("event"));
+        yield* h.awaitContinuation(ordinal - 1);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: ordinal });
+        if (later && ordinal === 2) yield* h.claude.emitAndWait(commandNotice);
+        yield* h.claude.emitAndWait(
+          F.result({ result: "event", origin: { kind: "task-notification" } }),
+        );
+        yield* h.awaitTerminal(ordinal);
+        assert.sameMembers(
+          h.publishedRoster().map((task) => task.taskId),
+          [WAKE_TASK_ID, commandTaskId],
+        );
+        assert.isTrue(
+          yield* h.hasPendingBackgroundWork,
+          "a Monitor event turn answers no held notice",
+        );
+      }
+
+      // The Monitor's own notice ends with an empty lifecycle result naming its run.
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "",
+          numTurns: 0,
+          origin: { kind: "task-notification", runId: "run-monitor" },
+        }),
+      );
+      assert.isTrue(
+        yield* h.hasPendingBackgroundWork,
+        "the command's notice has not had its wake turn yet",
+      );
+
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.claude.emitAndWait(F.assistantText("SUB-TOKEN"));
+      yield* h.awaitContinuation(3);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 4 });
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "SUB-TOKEN",
+          origin: { kind: "task-notification", runId: "run-command" },
+        }),
+      );
+      yield* h.awaitTerminal(4);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["before result", "after result", "never"] as const)(
+    "settles two buffered notices when the first wake is cancelled %s",
+    (cancel) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const first = { taskId: "first", runId: "z", toolUseId: "toolu_first" };
+        const second = { taskId: "second", runId: "a", toolUseId: "toolu_second" };
+        const result = (runId: string) =>
+          F.result({ result: "Done", origin: { kind: "task-notification", runId } });
+        yield* h.startTurn("Run both commands in the background.");
+        yield* h.claude.emitAll([
+          ...[first, second].map((task) =>
+            F.taskStarted({ ...task, isBackgrounded: true, taskType: "local_bash" }),
+          ),
+          F.taskNotification(first),
+          F.taskNotification(second),
+          turnOneResult,
+        ]);
+        yield* h.awaitTerminal(1);
+        assert.sameMembers(
+          h.publishedRoster().map((task) => task.taskId),
+          [first.taskId, second.taskId],
+        );
+
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        const wake = yield* h.awaitContinuation(1);
+        if (cancel === "before result") yield* wake.onRunEndedWithoutStarting!();
+        yield* h.claude.emitAndWait(result(first.runId));
+        if (cancel === "after result") yield* wake.onRunEndedWithoutStarting!();
+        if (cancel !== "never") {
+          assert.isTrue(
+            yield* h.runtime.hasPendingBackgroundWorkForThread!(h.lastProviderThread()),
+          );
+          yield* h.harness.awaitMatchingEvent(
+            () =>
+              h.publishedRoster().length === 1 && h.publishedRoster()[0]?.taskId === second.taskId,
+            "only the second notice is still pending",
+          );
+        }
+
+        yield* h.claude.emitAndWait(F.init());
+        yield* h.claude.emitAndWait(result(second.runId));
+        yield* h.awaitContinuation(cancel === "never" ? 1 : 2);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+        yield* h.awaitTerminal(2);
+        assert.deepEqual(h.publishedRoster(), []);
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "clears background tasks on mid-turn exit and wakes idle thread after a live-process API failure",
     () =>
@@ -9729,8 +9870,26 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           [routing.childThreadId],
         );
 
+        for (const frame of [
+          F.taskNotification({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            summary: "LATE",
+            runId: "run-1",
+          }),
+          F.bgTasksChanged([agentEntry("run-2")]),
+        ]) {
+          yield* h.claude.emitAndWait(frame);
+        }
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
         yield* h.claude.emitAndWait(
-          F.taskNotification({ taskId: TASK_ID, toolUseId: LAUNCH, summary: "DONE" }),
+          F.taskNotification({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            summary: "DONE",
+            runId: "run-2",
+          }),
         );
         yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.result === "DONE");
         yield* h.harness.awaitEventOf("message.updated", (e) => e.message.text === "DONE");
@@ -9738,7 +9897,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         assert.deepEqual(
           subagentRouting(h.harness.events(), [])
             .assistantTexts(routing.childThreadId)
-            .filter((t) => t === "WAITING" || t === "DONE"),
+            .filter((t) => t === "WAITING" || t === "LATE" || t === "DONE"),
           ["WAITING", "DONE"],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
