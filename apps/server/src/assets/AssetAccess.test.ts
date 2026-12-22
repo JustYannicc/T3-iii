@@ -1272,7 +1272,9 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-deep-" });
-      const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
+      // macOS limits an absolute path to 1024 bytes. Keep all 16 levels there too.
+      const width = (yield* HostProcess.Platform) === "darwin" ? 48 : 200;
+      const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(width)));
       yield* fileSystem.makeDirectory(directory, { recursive: true });
       const filePath = path.join(directory, "diagram.png");
       yield* fileSystem.writeFileString(filePath, "png bytes");
@@ -1646,7 +1648,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(Layer.mergeAll(layerTest, layerDrivers, layerIdentities)));
   });
 
-  it.effect("sends the client to media its host's driver will not fetch", () => {
+  it.effect("keeps an unavailable GitLab upload on the paired host", () => {
     const url = `https://gitlab.example.test/team/app/uploads/${"0".repeat(32)}/demo.mp4`;
     const media = sourceControlDefinitions.mediaUrl(url)!;
     const layerDrivers = Layer.succeed(
@@ -1663,8 +1665,8 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         { url: media.fetchUrl, cwd: "/repo", repository: "team/app", expiresAt: 0 },
         {},
       );
-      expect(response.status).toBe(302);
-      expect(response.headers.location).toBe(url);
+      expect(response.status).toBe(502);
+      expect(response.headers.location).toBeUndefined();
     }).pipe(
       Effect.provide(Layer.mergeAll(layerTest, layerDrivers, layerNoRepositoryIdentities)),
       Effect.scoped,

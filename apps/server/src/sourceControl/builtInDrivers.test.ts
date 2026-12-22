@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import { FetchHttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 
 import * as BuiltInDrivers from "./builtInDrivers.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
@@ -18,7 +18,10 @@ import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 const kind = SourceControlProviderKind.make;
 const layerTest = Layer.mergeAll(
   NodeServices.layer,
-  FetchHttpClient.layer,
+  Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make(() => Effect.die("Unexpected forge request")),
+  ),
   NodeCrypto.layer,
   TestSourceControlHost.layer(),
   SourceControlRateLimit.layer,
@@ -86,4 +89,15 @@ it.effect(
       assert.deepStrictEqual(closed.sort(), ["github", "gitlab"]);
     }).pipe(Effect.provide(layerTest));
   },
+);
+
+it.effect("claims GitLab uploads without looking up another account or fetching directly", () =>
+  Effect.gen(function* () {
+    const drivers = yield* BuiltInDrivers.make;
+    const gitlab = yield* drivers.get(kind("gitlab"));
+    const fetchMedia = gitlab?.fetchMedia;
+    assert.isDefined(fetchMedia);
+    const url = `https://gitlab.example.test/team/app/uploads/${"0".repeat(32)}/demo.mp4`;
+    assert.isNull(yield* fetchMedia({ url, headers: {} }));
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );

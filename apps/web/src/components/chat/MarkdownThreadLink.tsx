@@ -28,10 +28,9 @@ import { UnresolvedChip } from "../contextChipParts";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-/** Origins whose thread routes show as chips: this page's, the hosted app's, the message's server's. */
+/** Recognize thread routes on the current page and the message's own server. */
 export const threadLinkOrigins = (environmentId: EnvironmentId | null) => [
   window.location.origin,
-  configuredHostedAppUrl(),
   ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
 ];
 
