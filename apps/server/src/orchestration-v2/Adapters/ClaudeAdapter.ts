@@ -8124,17 +8124,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const releaseHeldTurnNotifications = Effect.fnUntraced(function* (
           nativeThreadId: string,
-          answered?: SDKMessage,
+          answered: SDKResultMessage | undefined,
           skipTurnId?: OrchestrationV2ProviderTurn["id"],
         ) {
           const held = heldTurnNotificationsByNativeThread.get(nativeThreadId);
-          if (held === undefined) return false;
+          // An absorbed wake has no result of its own. The user turn that answered it
+          // may have left newer notices pending.
+          if (held === undefined || answered === undefined) return false;
           // A task-notification result answers only the held notice of its run; one naming no run
           // (a Monitor event) answers only notices from a CLI that reports no run ids.
-          const wake =
-            answered !== undefined && isClaudeTaskNotificationOriginResult(answered)
-              ? answered.origin
-              : undefined;
+          const wake = isClaudeTaskNotificationOriginResult(answered) ? answered.origin : undefined;
           const released = [...held.entries()].flatMap(([taskId, entry]) =>
             entry.providerTurnId !== skipTurnId &&
             (wake === undefined || entry.runId === wake.runId)
@@ -12312,7 +12311,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* clearOpaqueBackgroundTaskReplayTombstone(nativeThreadId, taskId);
           }
           // Until the result arrives we cannot tell which notice the cancelled wake answered.
-          if (latch.end !== undefined) {
+          if (latch.end?.type === "result") {
             yield* releaseHeldTurnNotifications(
               nativeThreadId,
               latch.end,

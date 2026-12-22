@@ -9424,25 +9424,55 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("settles a continuation whose wake turn a user turn absorbed", () =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
-      yield* h.startTurn("Run the build in the background.");
-      yield* h.claude.emitAll([wakeTaskStarted, wakeNotification, turnOneResult]);
-      yield* h.awaitTerminal(1);
-      yield* h.claude.emitAndWait(wakeTurnInit);
-      yield* h.claude.emitAndWait(wakeAssistant);
-      yield* h.awaitContinuation(1);
+  it.effect.each(["replay", "cancel"] as const)(
+    "settles an absorbed wake without losing a later notice (%s)",
+    (action) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAll([wakeTaskStarted, wakeNotification, turnOneResult]);
+        yield* h.awaitTerminal(1);
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        yield* h.claude.emitAndWait(wakeAssistant);
+        const wake = yield* h.awaitContinuation(1);
 
-      yield* h.startTurn("Any update on the pull request?", { providerTurnOrdinal: 2 });
-      yield* h.finishTurn("Checks passed and the pull request is up to date.");
+        yield* h.startTurn("Any update on the pull request?", { providerTurnOrdinal: 2 });
+        const checks = { taskId: "checks", toolUseId: "toolu_checks", runId: "run-checks" };
+        yield* h.claude.emitAndWait(
+          F.taskStarted({ ...checks, isBackgrounded: true, taskType: "local_bash" }),
+        );
+        yield* h.claude.emitAndWait(F.taskNotification(checks));
+        yield* h.finishTurn("The pull request is up to date.");
+        assert.deepEqual(
+          h.publishedRoster().map((task) => task.taskId),
+          [checks.taskId],
+        );
 
-      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
-      assert.equal((yield* h.awaitTerminal(3)).status, "completed");
-      assert.isTrue(
-        h.harness.eventsOf("message.updated").some((e) => e.message.text === WAKE_ASSISTANT_TEXT),
-      );
-    }).pipe(Effect.provide(layerAdapterTest)),
+        if (action === "cancel") {
+          yield* wake.onRunEndedWithoutStarting!();
+        } else {
+          yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+          assert.equal((yield* h.awaitTerminal(3)).status, "completed");
+          assert.isTrue(
+            h.harness
+              .eventsOf("message.updated")
+              .some((e) => e.message.text === WAKE_ASSISTANT_TEXT),
+          );
+        }
+        assert.isTrue(yield* h.runtime.hasPendingBackgroundWorkForThread!(h.lastProviderThread()));
+        yield* h.claude.emitAndWait(F.init());
+        yield* h.awaitContinuation(2);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 4 });
+        yield* h.claude.emitAndWait(
+          F.result({
+            result: "Checks passed.",
+            origin: { kind: "task-notification", runId: checks.runId },
+          }),
+        );
+        yield* h.awaitTerminal(action === "cancel" ? 3 : 4);
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+        assert.deepEqual(h.publishedRoster(), []);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("ignores a zero-turn task-notification origin result during a normal user turn", () =>
