@@ -3262,6 +3262,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           NodePath.join(configDir, "settings.json"),
           '{"precomputeCompactionEnabled":false}',
         );
+        let serverListening = false;
         const h = yield* makeClaudeHarness({
           environment: { CLAUDE_CONFIG_DIR: configDir },
           backgroundCompaction: true,
@@ -3271,6 +3272,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           },
           query: {
             sessionId: sourceSessionId,
+            hasListeningServer: Effect.sync(() => serverListening),
             onForkSession: realRunner.forkSession,
             onOpen: (input, ctrl, processIndex) =>
               Effect.gen(function* () {
@@ -3375,6 +3377,9 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         yield* h.awaitTerminal(2);
         assert.isNull(yield* Fiber.join(pending));
         yield* fileSystem.writeFileString(sourcePath, `${beforeCut.join("\n")}\n`);
+        serverListening = true;
+        assert.isNull(yield* prepare);
+        serverListening = false;
         const prepared = yield* prepare;
         assert.isNotNull(prepared);
         assert.equal(yield* fileSystem.readFileString(sourcePath), `${beforeCut.join("\n")}\n`);
@@ -3487,6 +3492,12 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           sourcePath,
           `${[...beforeCut, afterCut[0]].join("\n")}\n${afterCut[1]!.slice(0, 40)}`,
         );
+        // Moving to the copy would end the agent's dev server with process 0.
+        serverListening = true;
+        const closesBefore = h.claude.closeCount();
+        assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
+        assert.equal(h.claude.closeCount(), closesBefore);
+        serverListening = false;
         const applied = yield* h.runtime.applyPreparedCompaction!(applyInput);
         assert.equal(applied?.nativeThreadRef?.nativeId, prepared.nativeThreadId);
         const retained = applied?.nativeMetadata?.claudeAttachmentBudget;
@@ -4367,7 +4378,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("restarts after a Claude Code binary update only when the model changes", () =>
+  it.effect("defers a Claude Code binary update on model change while a server is listening", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
@@ -4385,9 +4396,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         model: "claude-opus-5-5",
       };
       const sonnet: ModelSelection = { ...opus, model: "claude-sonnet-4-6" };
+      let serverListening = false;
       const h = yield* makeClaudeHarness({
         settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: link },
         modelSelection: opus,
+        query: { hasListeningServer: Effect.sync(() => serverListening) },
       });
       yield* h.startTurn("One", { modelSelection: opus });
       yield* h.finishTurn();
@@ -4399,7 +4412,17 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* h.startTurn("Three", { modelSelection: sonnet });
       assert.equal(h.claude.processCount(), 2);
       assert.equal(h.claude.latestOptions()?.model, "claude-sonnet-4-6");
+      assert.equal(h.claude.latestOptions()?.resume, NATIVE_SESSION);
       assert.deepEqual(h.claude.selectionWrites(), []);
+      yield* h.finishTurn();
+
+      serverListening = true;
+      install("1.0.2");
+      const closesBefore = h.claude.closeCount();
+      yield* h.startTurn("Four", { modelSelection: opus });
+      assert.equal(h.claude.closeCount(), closesBefore);
+      assert.equal(h.claude.processCount(), 2);
+      assert.deepInclude(h.claude.selectionWrites(), { model: opus.model });
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
