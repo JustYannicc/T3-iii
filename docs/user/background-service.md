@@ -1,5 +1,7 @@
 # Running T3 Code in the background
 
+> **Using T3-iii?** [Pair directly with your host](./single-host-viewer.md). This page describes upstream T3 Code. T3 Connect and automatic server downloads are disabled in the fork.
+
 Run T3 Code as a background user service on Linux, macOS, or Windows so your host stays reachable without keeping a terminal open.
 
 ## Manage the service

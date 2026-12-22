@@ -1,5 +1,7 @@
 # Updating T3 Code
 
+> **Using T3-iii?** Keep the [viewer and its host](./single-host-viewer.md) on compatible builds of the fork. The desktop and Expo apps skip upstream updates. The host skips automatic server downloads and provider CLI updates. The instructions below describe upstream T3 Code.
+
 T3 Code clients and servers can run on different machines and must share a compatible orchestration protocol. When a server or provider is behind, the sidebar update button and **Settings → Environments** handle updates.
 
 ## Update everything at once
