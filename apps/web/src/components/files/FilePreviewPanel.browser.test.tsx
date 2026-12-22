@@ -5,6 +5,7 @@ import {
   ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -19,6 +20,7 @@ const state = vi.hoisted(() => ({
   readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as ProjectReadFileResult | null,
+  shown: "",
   optimisticListeners: new Set<() => void>(),
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
@@ -184,13 +186,20 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     };
   },
   getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: () => null,
+  getUnsavedProjectFile: () =>
+    state.optimistic && {
+      saved: false,
+      data: state.optimistic,
+      replaces: [fileContentRevision(state.shown)],
+    },
   setProjectFileQueryData: (
     _environmentId: EnvironmentId,
     _cwd: string,
     relativePath: string,
     contents: string,
+    shown: string,
   ) => {
+    if (!state.optimistic) state.shown = shown;
     state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
     for (const listener of state.optimisticListeners) listener();
   },
@@ -213,6 +222,7 @@ function setup() {
   state.readError = null;
   state.fileRefresh.mockReset();
   state.optimistic = null;
+  state.shown = "";
   state.assetUrl = { _tag: "Loading" };
   state.assetUrlForRevision = null;
   state.assetResources = [];
@@ -398,9 +408,14 @@ describe("source file focus", () => {
 
     await vi.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
     await userEvent.click(editor()!);
-    await userEvent.keyboard("{Control>}{Home}{/Control}x");
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform)
+        ? "{Meta>}{ArrowUp}{/Meta}x"
+        : "{Control>}{Home}{/Control}x",
+    );
     await vi.waitFor(() => expect(editor()?.textContent).toContain("xconst server"));
     expect(state.optimistic?.contents).toContain("xconst server");
+    expect(state.shown).toBe("const server = 2;\r\nconst port = 3;\n");
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
     );
@@ -724,6 +739,7 @@ describe("rendered Markdown task saves", () => {
         cwd: "/workspace",
         relativePath: "tasks.md",
         contents: "- [x] Keep the rest of this file\n",
+        ifRevisions: [fileContentRevision("- [ ] Keep the rest of this file\n")],
       },
     });
   });

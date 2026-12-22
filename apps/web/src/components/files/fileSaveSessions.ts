@@ -1,11 +1,17 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  type EnvironmentId,
+  ProjectWriteFileError,
+} from "@t3tools/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AsyncResult } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -18,7 +24,8 @@ import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/sta
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import {
   confirmProjectFileQueryData,
-  getUnsavedProjectFileQueryData,
+  getUnsavedProjectFile,
+  rememberUnansweredSave,
 } from "./projectFilesQueryState";
 
 export interface FileSaveTarget {
@@ -98,7 +105,13 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       },
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
-        if (visibleFailures.has(key)) return;
+        const previous = visibleFailures.get(key);
+        if (previous) {
+          const error = result._tag === "Failure" && squashAtomCommandFailure(result);
+          if (!(error instanceof ProjectWriteFileError && error.failure === "changed_on_disk"))
+            return;
+          previous();
+        }
         const dismiss = deps.reportFailure(target, result, () => {
           if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
         });
@@ -186,11 +199,18 @@ const fileSaveSessions = createFileSaveSessions({
       writable = next;
     });
   },
-  persist: ({ environmentId, cwd, relativePath }, contents) =>
-    runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+  persist: async ({ environmentId, cwd, relativePath }, contents) => {
+    const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
+    if (!unsaved || unsaved.data.contents !== contents) return AsyncResult.success(undefined);
+    const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
       environmentId,
-      input: { cwd, relativePath, contents },
-    }),
+      input: { cwd, relativePath, contents, ifRevisions: unsaved.replaces },
+    });
+    if (isAtomCommandInterrupted(result) || isAtomCommandOutcomeUnknown(result)) {
+      rememberUnansweredSave(environmentId, cwd, relativePath, contents);
+    }
+    return result;
+  },
   confirm: ({ environmentId, cwd, relativePath }, contents) =>
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
   reportFailure: (_target, result, onDismissed) => {
@@ -216,7 +236,7 @@ const fileSaveSessions = createFileSaveSessions({
     };
   },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
-    getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
+    getUnsavedProjectFile(environmentId, cwd, relativePath)?.data.contents ?? null,
 });
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */

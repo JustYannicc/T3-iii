@@ -19,6 +19,7 @@ import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 
 const EMPTY_PROJECT_FILE_PATH = "";
 const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
@@ -88,13 +89,16 @@ export function setProjectFileQueryData(
   cwd: string,
   relativePath: string,
   contents: string,
+  shown: string,
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
+  const previous = appAtomRegistry.get(atom);
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
   appAtomRegistry.set(atom, {
     saved: false,
+    replaces: previous?.saved === false ? previous.replaces : [fileContentRevision(shown)],
     data: {
       relativePath,
       contents,
@@ -124,13 +128,29 @@ export function getProjectFileContents(
   return data?.exists === false ? undefined : data?.contents;
 }
 
-export function getUnsavedProjectFileQueryData(
+export function getUnsavedProjectFile(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
-): ProjectReadFileResult | null {
+) {
   const optimistic = appAtomRegistry.get(optimisticFileAtom(environmentId, cwd, relativePath));
-  return !optimistic?.saved ? (optimistic?.data ?? null) : null;
+  return optimistic?.saved === false ? optimistic : null;
+}
+
+export function rememberUnansweredSave(
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string,
+  contents: string,
+): void {
+  const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
+  if (!unsaved) return;
+  const revision = fileContentRevision(contents);
+  if (unsaved.replaces.includes(revision)) return;
+  appAtomRegistry.set(optimisticFileAtom(environmentId, cwd, relativePath), {
+    ...unsaved,
+    replaces: [...unsaved.replaces, revision],
+  });
 }
 
 export function confirmProjectFileQueryData(
@@ -141,11 +161,15 @@ export function confirmProjectFileQueryData(
 ): boolean {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   const optimisticFile = appAtomRegistry.get(atom);
-  if (optimisticFile?.data.contents !== contents) return false;
+  if (optimisticFile?.saved !== false) return false;
+  if (optimisticFile.data.contents !== contents) {
+    appAtomRegistry.set(atom, { ...optimisticFile, replaces: [fileContentRevision(contents)] });
+    return false;
+  }
 
   const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath);
   appAtomRegistry.set(atom, {
-    ...optimisticFile,
+    data: optimisticFile.data,
     saved: true,
     confirmingQuery: queryAtom,
   });
@@ -277,7 +301,10 @@ export function useProjectFileQuery(
   const optimisticResult = useAtomValue(
     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
   );
-  const optimisticFile = relativePath === null ? null : optimisticResult;
+  const optimisticFile =
+    !enabled || relativePath === null || (readError !== null && optimisticResult?.saved)
+      ? null
+      : optimisticResult;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
   const isNotFile = readError?.failure === "path_not_file";
 

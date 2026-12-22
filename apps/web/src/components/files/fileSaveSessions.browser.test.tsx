@@ -1,14 +1,20 @@
 import { render, fakeTimers } from "../../../test/render";
-import { AuthFilesystemWriteScope, type AuthSessionState, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  type AuthSessionState,
+  EnvironmentId,
+  ProjectWriteFileError,
+} from "@t3tools/contracts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const { runAtomCommand, getUnsavedFile, sessionState } = vi.hoisted(() => ({
+const { runAtomCommand, sessionState, disk } = vi.hoisted(() => ({
   runAtomCommand: vi.fn(),
-  getUnsavedFile: vi.fn(),
   sessionState: { atom: null as unknown },
+  disk: { text: "read" },
 }));
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
@@ -27,14 +33,28 @@ vi.mock(import("~/state/session"), async (original) => {
     readEnvironmentScope: () => true,
   };
 });
-vi.mock(import("./projectFilesQueryState"), async (original) => ({
-  ...(await original()),
-  confirmProjectFileQueryData: () => true,
-  getUnsavedProjectFileQueryData: getUnsavedFile,
-}));
+vi.mock(import("~/state/projects"), async (original) => {
+  const actual = await original();
+  const { AsyncResult: Result, Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    projectEnvironment: {
+      ...actual.projectEnvironment,
+      readFile: Atom.family(() =>
+        Atom.make(() => Result.success({ contents: disk.text, truncated: false })),
+      ) as never,
+    },
+  };
+});
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import {
+  clearProjectFileQueryData,
+  getProjectFileQueryAtom,
+  getUnsavedProjectFile,
+  setProjectFileQueryData,
+} from "./projectFilesQueryState";
 
 const target = {
   environmentId: EnvironmentId.make("file-save-sessions-browser"),
@@ -42,6 +62,12 @@ const target = {
   relativePath: "README.md",
 };
 const onPendingChange = vi.fn();
+
+function edit(contents: string, shown: string) {
+  setProjectFileQueryData(target.environmentId, target.cwd, target.relativePath, contents, shown);
+  changeFileSaveSession(target, contents);
+}
+const draft = () => getUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath);
 
 // The editor and rendered-markdown surfaces are different component types, so
 // switching between them unmounts one session holder and mounts another.
@@ -63,7 +89,6 @@ describe("file save sessions in React", () => {
           finishWrite = () => resolve(AsyncResult.success(undefined));
         }),
     );
-    getUnsavedFile.mockReset().mockReturnValue(null);
     await using screen = await render(
       <StrictMode>
         <EditorSurface />
@@ -71,9 +96,7 @@ describe("file save sessions in React", () => {
       { router: false }, // no routes involved; the surfaces are bare effect hosts
     );
     using _timers = fakeTimers();
-    // An edit lands in the query cache, unconfirmed until its write settles.
-    getUnsavedFile.mockReturnValue({ contents: "draft" });
-    changeFileSaveSession(target, "draft");
+    edit("draft", "read");
 
     await screen.rerender(
       <StrictMode>
@@ -81,13 +104,17 @@ describe("file save sessions in React", () => {
       </StrictMode>,
     );
     finishWrite();
-    getUnsavedFile.mockReturnValue(null);
     await vi.runAllTimersAsync();
 
     expect(runAtomCommand.mock.calls.map(([, , request]) => request)).toEqual([
       {
         environmentId: target.environmentId,
-        input: { cwd: "/workspace", relativePath: "README.md", contents: "draft" },
+        input: {
+          cwd: "/workspace",
+          relativePath: "README.md",
+          contents: "draft",
+          ifRevisions: [fileContentRevision("read")],
+        },
       },
     ]);
     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
@@ -104,14 +131,12 @@ describe("file save sessions in React", () => {
       .mockReset()
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("host is not connected")))
       .mockResolvedValue(AsyncResult.success(undefined));
-    getUnsavedFile.mockReset().mockReturnValue(null);
     await using _screen = await render(<EditorSurface />, { router: false });
     using _timers = fakeTimers();
 
     // The socket is down, but the last session state still grants write access.
     appAtomRegistry.set(sessionAtom, AsyncResult.waiting(AsyncResult.success(session)));
-    getUnsavedFile.mockReturnValue({ contents: "- jam" });
-    changeFileSaveSession(target, "- jam");
+    edit("- jam", "");
     await vi.runAllTimersAsync();
     expect(runAtomCommand).toHaveBeenCalledOnce();
 
@@ -124,5 +149,73 @@ describe("file save sessions in React", () => {
       "- jam",
     ]);
     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
+  });
+
+  it("retains the original revision across a release, reconnect and fresh read", async () => {
+    const session = {
+      authenticated: true,
+      permissions: [AuthFilesystemWriteScope],
+    } as unknown as AuthSessionState;
+    const sessionAtom = sessionState.atom as Parameters<typeof appAtomRegistry.set>[0];
+    appAtomRegistry.set(sessionAtom, AsyncResult.success(session));
+    disk.text = "base";
+    runAtomCommand.mockReset().mockImplementation(async (_registry, _command, { input }) => {
+      if (!input.ifRevisions?.includes(fileContentRevision(disk.text))) {
+        return AsyncResult.failure(
+          Cause.fail(
+            new ProjectWriteFileError({
+              cwd: target.cwd,
+              relativePath: target.relativePath,
+              failure: "changed_on_disk",
+            }),
+          ),
+        );
+      }
+      disk.text = input.contents;
+      return AsyncResult.success(undefined);
+    });
+    await using screen = await render(<EditorSurface />, { router: false });
+    using _timers = fakeTimers();
+    edit("mine", "base");
+    disk.text = "agent";
+    await screen.rerender(<div />);
+    await vi.runAllTimersAsync();
+    expect(draft()?.data.contents).toBe("mine");
+    await screen.rerender(<EditorSurface />);
+    const query = getProjectFileQueryAtom(target.environmentId, target.cwd, target.relativePath);
+    appAtomRegistry.refresh(query);
+    expect(appAtomRegistry.get(query)).toMatchObject({ value: { contents: "agent" } });
+    appAtomRegistry.set(sessionAtom, AsyncResult.waiting(AsyncResult.success(session)));
+    appAtomRegistry.set(sessionAtom, AsyncResult.success(session));
+    await vi.runAllTimersAsync();
+    edit("new draft", disk.text);
+    await vi.runAllTimersAsync();
+    expect(disk.text).toBe("agent");
+    expect(draft()?.data.contents).toBe("new draft");
+    expect(onPendingChange).toHaveBeenLastCalledWith("README.md", true);
+    expect(runAtomCommand.mock.calls.map(([, , request]) => request.input.ifRevisions)).toEqual([
+      [fileContentRevision("base")],
+      [fileContentRevision("base")],
+      [fileContentRevision("base")],
+    ]);
+    clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
+  });
+
+  it("accepts a write that reached disk before its reply was lost", async () => {
+    runAtomCommand
+      .mockReset()
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()))
+      .mockResolvedValue(AsyncResult.success(undefined));
+    await using _screen = await render(<EditorSurface />, { router: false });
+    using _timers = fakeTimers();
+    edit("sent", "original");
+    await vi.runAllTimersAsync();
+    edit("latest", "sent");
+    await vi.runAllTimersAsync();
+    expect(runAtomCommand.mock.calls.at(-1)?.[2].input.ifRevisions).toEqual([
+      fileContentRevision("original"),
+      fileContentRevision("sent"),
+    ]);
+    expect(draft()).toBeNull();
   });
 });
