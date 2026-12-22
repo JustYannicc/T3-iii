@@ -50,7 +50,10 @@ export class RelayDeliveryProof extends Context.Service<
 
 const make = Effect.gen(function* () {
   // Never use an old link or refresh relay keys on a directly paired host.
-  if (yield* SingleHost) return RelayDeliveryProof.of({ verify: () => Effect.succeed(direct) });
+  if (yield* SingleHost)
+    return RelayDeliveryProof.of({
+      verify: Effect.fn("RelayDeliveryProof.verify")(() => Effect.succeed(direct)),
+    });
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const mintKeys = yield* CloudMintKeys.CloudMintKeys;

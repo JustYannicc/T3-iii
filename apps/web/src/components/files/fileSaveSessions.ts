@@ -200,7 +200,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     discard(target: FileSaveTarget): void {
       const key = fileSaveKey(target);
       sessions.get(key)?.coordinator.discard();
-      visibleFailures.get(key)?.();
+      visibleFailures.get(key)?.dismiss();
       visibleFailures.delete(key);
     },
   };

@@ -1368,8 +1368,7 @@ const make = Effect.gen(function* () {
       }
       return {
         run,
-        settled:
-          isTerminalRunStatus(run.status) && !pending && !owesOutput,
+        settled: isTerminalRunStatus(run.status) && !pending && !owesOutput,
       };
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;

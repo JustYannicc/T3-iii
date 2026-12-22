@@ -8789,9 +8789,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             ...session,
             refreshGatewayTools: (_, hasPendingWork) =>
               changed
-                ? Effect.map(hasPendingWork, (busy) =>
-                    busy ? ("blocked" as const) : updated,
-                  )
+                ? Effect.map(hasPendingWork, (busy) => (busy ? ("blocked" as const) : updated))
                 : Effect.succeed(session),
           });
         }

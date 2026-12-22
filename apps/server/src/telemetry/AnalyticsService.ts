@@ -152,9 +152,9 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
 export const make = Effect.gen(function* () {
   if (yield* SingleHost) {
     return AnalyticsService.of({
-      record: () => Effect.succeed(false),
+      record: Effect.fn("AnalyticsService.record")(() => Effect.succeed(false)),
       flush: Effect.void,
-      recordOwners: () => Effect.void,
+      recordOwners: Effect.fn("AnalyticsService.recordOwners")(() => Effect.void),
     });
   }
   const telemetryConfig = yield* TelemetryEnvConfig;

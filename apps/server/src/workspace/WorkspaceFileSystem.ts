@@ -693,9 +693,8 @@ export const make = Effect.gen(function* () {
         { ...target, outsideRoot: false },
         SAVE_COMPARE_MAX_BYTES,
       ).pipe(
-        Effect.map(
-          (disk: ProjectReadFileResult) =>
-            disk.exists !== false && !disk.truncated ? disk.contents : null,
+        Effect.map((disk: ProjectReadFileResult) =>
+          disk.exists !== false && !disk.truncated ? disk.contents : null,
         ),
         Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }),
       );

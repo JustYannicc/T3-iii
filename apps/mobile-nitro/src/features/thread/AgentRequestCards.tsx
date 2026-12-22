@@ -209,13 +209,7 @@ function PendingSecretRequest(props: {
     });
   const fill = useEffectEvent((value: string, consume: () => void) => {
     const [input] = inputs;
-    if (
-      isInFlight() ||
-      submitting ||
-      source !== null ||
-      multiple ||
-      input === undefined
-    ) {
+    if (isInFlight() || submitting || source !== null || multiple || input === undefined) {
       return false;
     }
     void guarded(async () => {
