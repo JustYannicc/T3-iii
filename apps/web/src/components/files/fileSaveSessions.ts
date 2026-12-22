@@ -11,6 +11,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -34,6 +35,8 @@ export interface FileSaveTarget {
 }
 
 export type FilePendingListener = (relativePath: string, pending: boolean) => void;
+
+const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
 
 export interface FileSaveSessionDeps {
   readonly debounceMs: number;
@@ -106,8 +109,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       onFailed: (result) => {
         const previous = visibleFailures.get(key);
         const error = result._tag === "Failure" && squashAtomCommandFailure(result);
-        const conflict =
-          error instanceof ProjectWriteFileError && error.failure === "changed_on_disk";
+        const conflict = isProjectWriteFileError(error) && error.failure === "changed_on_disk";
         if (previous && (previous.conflict || !conflict)) return;
         previous?.dismiss();
         const dismiss = deps.reportFailure(target, result, () => {
