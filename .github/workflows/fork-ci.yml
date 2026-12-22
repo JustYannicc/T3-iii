@@ -23,7 +23,9 @@ jobs:
     name: Changed code
     if: github.repository != 'pingdotgg/t3code'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Large upstream syncs run hundreds of test files in one step. Leave 15 minutes
+    # beyond the step limit for setup and the other checks.
+    timeout-minutes: 90
     steps:
       # Depth 2 brings the commit the change is diffed against: the PR merge
       # commit's base, or the previous main for a push.
@@ -76,7 +78,7 @@ jobs:
       # Format, knip, generated operations, i18n, lint and type check of the
       # affected packages, and the tests beside the changed files.
       - name: Check changed code
-        run: vp run check:changed HEAD^1
+        run: vp run check:changed HEAD^1 --timeout 4500
 
   focused:
     name: Focused server tests ${{ matrix.shard }}
