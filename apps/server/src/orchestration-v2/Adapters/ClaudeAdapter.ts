@@ -16648,8 +16648,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   (entry) =>
                     entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
                 );
-                const lastResult =
-                  drained[replayResultIndex === -1 ? lastResultIndex : replayResultIndex];
+                const resultToReplay = emptyTurnBeforeNextTurn
+                  ? undefined
+                  : drained[replayResultIndex === -1 ? lastResultIndex : replayResultIndex];
                 const opaqueReplayTombstones = taskIdSetForNativeThread(
                   yield* Ref.get(opaqueBackgroundTaskReplayTombstonesByNativeThread),
                   nativeThreadId,
@@ -16668,8 +16669,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }
                   if (entry.type !== "result") {
                     yield* handleSdkMessage({ query: querySession.query, message: entry });
-                  } else if (entry !== lastResult && isClaudeTaskNotificationOriginResult(entry)) {
-                    // Only the last result settles replay, but earlier results answered notices too.
+                  } else if (
+                    entry !== resultToReplay &&
+                    isClaudeTaskNotificationOriginResult(entry)
+                  ) {
+                    // A result skipped during replay still answered its notice.
                     yield* releaseHeldTurnNotifications(
                       nativeThreadId,
                       entry,
@@ -16691,8 +16695,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     return next;
                   });
                 }
-                if (lastResult !== undefined && !emptyTurnBeforeNextTurn) {
-                  yield* handleSdkMessage({ query: querySession.query, message: lastResult });
+                if (resultToReplay !== undefined) {
+                  yield* handleSdkMessage({ query: querySession.query, message: resultToReplay });
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                   return;
                 }

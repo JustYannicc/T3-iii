@@ -8542,54 +8542,71 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["before result", "after result", "never"] as const)(
-    "settles two buffered notices when the first wake is cancelled %s",
-    (cancel) =>
-      Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
-        const first = { taskId: "first", runId: "z", toolUseId: "toolu_first" };
-        const second = { taskId: "second", runId: "a", toolUseId: "toolu_second" };
-        const result = (runId: string) =>
-          F.result({ result: "Done", origin: { kind: "task-notification", runId } });
-        yield* h.startTurn("Run both commands in the background.");
-        yield* h.claude.emitAll([
-          ...[first, second].map((task) =>
-            F.taskStarted({ ...task, isBackgrounded: true, taskType: "local_bash" }),
-          ),
-          F.taskNotification(first),
-          F.taskNotification(second),
-          turnOneResult,
-        ]);
-        yield* h.awaitTerminal(1);
-        assert.sameMembers(
-          h.publishedRoster().map((task) => task.taskId),
-          [first.taskId, second.taskId],
+  it.effect.each([
+    "cancel before result",
+    "cancel after result",
+    "two results",
+    "empty result before next turn",
+  ] as const)("settles only the notices answered by buffered wakes (%s)", (scenario) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const first = { taskId: "first", runId: "z", toolUseId: "toolu_first" };
+      const second = { taskId: "second", runId: "a", toolUseId: "toolu_second" };
+      const result = (runId: string) =>
+        F.result({ result: "Done", origin: { kind: "task-notification", runId } });
+      yield* h.startTurn("Run both commands in the background.");
+      yield* h.claude.emitAll([
+        ...[first, second].map((task) =>
+          F.taskStarted({ ...task, isBackgrounded: true, taskType: "local_bash" }),
+        ),
+        F.taskNotification(first),
+        F.taskNotification(second),
+        turnOneResult,
+      ]);
+      yield* h.awaitTerminal(1);
+      assert.sameMembers(
+        h.publishedRoster().map((task) => task.taskId),
+        [first.taskId, second.taskId],
+      );
+
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      const wake = yield* h.awaitContinuation(1);
+      if (scenario === "cancel before result") yield* wake.onRunEndedWithoutStarting!();
+      yield* h.claude.emitAndWait(result(first.runId));
+      if (scenario === "cancel after result") yield* wake.onRunEndedWithoutStarting!();
+      const cancelled = scenario.startsWith("cancel");
+      if (cancelled) {
+        assert.isTrue(yield* h.runtime.hasPendingBackgroundWorkForThread!(h.lastProviderThread()));
+        yield* h.harness.awaitMatchingEvent(
+          () =>
+            h.publishedRoster().length === 1 && h.publishedRoster()[0]?.taskId === second.taskId,
+          "only the second notice is still pending",
         );
+      }
 
-        yield* h.claude.emitAndWait(wakeTurnInit);
-        const wake = yield* h.awaitContinuation(1);
-        if (cancel === "before result") yield* wake.onRunEndedWithoutStarting!();
-        yield* h.claude.emitAndWait(result(first.runId));
-        if (cancel === "after result") yield* wake.onRunEndedWithoutStarting!();
-        if (cancel !== "never") {
-          assert.isTrue(
-            yield* h.runtime.hasPendingBackgroundWorkForThread!(h.lastProviderThread()),
-          );
-          yield* h.harness.awaitMatchingEvent(
-            () =>
-              h.publishedRoster().length === 1 && h.publishedRoster()[0]?.taskId === second.taskId,
-            "only the second notice is still pending",
-          );
-        }
-
-        yield* h.claude.emitAndWait(F.init());
-        yield* h.claude.emitAndWait(result(second.runId));
-        yield* h.awaitContinuation(cancel === "never" ? 1 : 2);
-        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
-        yield* h.awaitTerminal(2);
-        assert.deepEqual(h.publishedRoster(), []);
-        assert.isFalse(yield* h.hasPendingBackgroundWork);
-      }).pipe(Effect.provide(layerAdapterTest)),
+      const successor = scenario === "empty result before next turn";
+      if (successor) {
+        yield* h.claude.emitAndWait(
+          F.result({
+            result: "",
+            numTurns: 0,
+            origin: { kind: "task-notification", runId: second.runId },
+          }),
+        );
+      }
+      yield* h.claude.emitAndWait(F.init());
+      if (!successor) yield* h.claude.emitAndWait(result(second.runId));
+      yield* h.awaitContinuation(cancelled ? 2 : 1);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+      if (successor) {
+        assert.lengthOf(h.harness.terminals(), 1);
+        yield* h.claude.emitAndWait(wakeAssistant);
+        yield* h.claude.emitAndWait(wakeResult);
+      }
+      yield* h.awaitTerminal(2);
+      assert.deepEqual(h.publishedRoster(), []);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
