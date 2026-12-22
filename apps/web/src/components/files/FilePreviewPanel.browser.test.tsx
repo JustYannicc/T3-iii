@@ -194,7 +194,6 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
       data: state.optimistic,
       replaces: [fileContentRevision(state.shown)],
       changedOnDisk: false,
-      changedOnDisk: false,
     },
   setProjectFileQueryData: (
     _environmentId: EnvironmentId,

@@ -231,7 +231,7 @@ describe("handoff budget", () => {
       results: [{ url: "https://example.com/docs", snippet: "page body ".repeat(800) }],
     });
     assert.equal(fetch?.itemId, "item:fetch");
-    assert.equal(fetch?.text, "Web search: https://example.com/docs (results not included)");
+    assert.equal(fetch?.text, "Web search (results not included)");
 
     const selected = selectHistory({
       messages: [messages[0]!, fetch!, messages[1]!],

@@ -554,8 +554,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect(changed._tag).toBe("WorkspaceFileChangedError");
         expect(yield* fileSystem.readFileString(file)).toBe("from an agent\n");
 
-        yield* save("from an agent\n", "two\n");
         // Somebody else, or a save whose answer got lost, already wrote this text.
+        yield* save("from an agent\n", "two\n");
 
         // Two clients save at once, both from the text on disk.
         const saves = yield* Effect.forEach(
