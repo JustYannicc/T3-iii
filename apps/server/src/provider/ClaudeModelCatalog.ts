@@ -1,4 +1,5 @@
 import {
+  type ClaudeSettings,
   type CustomModelSetting,
   type ModelCapabilities,
   type ModelSelection,
@@ -42,6 +43,7 @@ export interface ClaudeModelCatalog {
 
 function tryResolveClaudeModelCatalog(
   resolved: ModelCatalog.ProviderCatalog | undefined,
+  defaults: ClaudeSettings["modelEffortDefaults"],
 ): ClaudeModelCatalog | null {
   if (!resolved) return null;
 
@@ -51,9 +53,14 @@ function tryResolveClaudeModelCatalog(
     const adapter = decodeClaudeModelAdapter(entry.adapter ?? {});
     if (Option.isNone(profile) || Option.isNone(adapter)) return null;
     const model = ModelCatalog.catalogServerModel(resolved, entry);
+    const runtime = profile.value.claudeCode ?? {};
+    const capabilities = withUltracodeToggle(model.capabilities);
     models.push({
-      model: { ...model, capabilities: withUltracodeToggle(model.capabilities) },
-      runtime: profile.value.claudeCode ?? {},
+      model: {
+        ...model,
+        capabilities: withEffortDefault(capabilities, defaults?.[model.slug], runtime),
+      },
+      runtime,
       compatibility: adapter.value.claudeCode ?? {},
     });
   }
@@ -108,14 +115,42 @@ export function withUltracodeToggle(
   };
 }
 
+function withEffortDefault(
+  capabilities: ModelCapabilities | null,
+  level: string | undefined,
+  runtime: ClaudeCodeProfile,
+): ModelCapabilities | null {
+  const descriptors = capabilities?.optionDescriptors;
+  if (!level || !descriptors || claudeEffortRank(level) < 0) return capabilities;
+  const effort = descriptors.find((descriptor) => descriptor.id === "effort");
+  const mapped = runtime.effortMap?.[level];
+  if (
+    effort?.type !== "select" ||
+    !effort.options.some((option) => option.id === level) ||
+    effort.promptInjectedValues?.includes(level) ||
+    (mapped !== undefined && mapped !== level)
+  ) {
+    return capabilities;
+  }
+  const options = effort.options.map((option) => ({ ...option, isDefault: option.id === level }));
+  return {
+    ...capabilities,
+    optionDescriptors: descriptors.map((descriptor) =>
+      descriptor === effort ? { ...effort, currentValue: level, options } : descriptor,
+    ),
+  };
+}
+
 /** Resolve the fallback on each read so its new-model badges can expire. */
 export function resolveClaudeModelCatalog(
   catalog: ModelCatalog.ProviderCatalog | undefined,
+  defaults?: ClaudeSettings["modelEffortDefaults"],
 ): ClaudeModelCatalog {
   return (
-    tryResolveClaudeModelCatalog(catalog) ??
+    tryResolveClaudeModelCatalog(catalog, defaults) ??
     tryResolveClaudeModelCatalog(
       resolveProviderCatalog(BUNDLED_MODEL_MANIFEST, CLAUDE) ?? undefined,
+      defaults,
     ) ?? {
       models: [],
     }

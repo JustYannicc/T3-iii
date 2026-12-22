@@ -22,6 +22,7 @@ import {
 } from "@t3tools/contracts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -45,6 +46,7 @@ import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import { ProviderDriverError } from "./Errors.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -439,6 +441,90 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* mutator.reconcile({ [instanceId]: { ...next, usageAccess: "allowed" } });
       } else yield* Fiber.interrupt(b);
       yield* Fiber.join(ended);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("publishes Claude effort edits while active sessions finish on their old catalog", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("team");
+      const driver: typeof ClaudeDriver = {
+        ...ClaudeDriver,
+        create: (input) =>
+          ClaudeDriver.create(input).pipe(
+            Effect.map((instance) => ({
+              ...instance,
+              orchestrationAdapter: {
+                ...instance.orchestrationAdapter,
+                openSession: () => Effect.never,
+              },
+            })),
+          ),
+      };
+      const entry = { driver: driver.driverKind, enabled: false };
+      const effort = {
+        id: "effort",
+        type: "select",
+        label: "Reasoning",
+        options: [
+          { id: "medium", label: "Medium", isDefault: true },
+          { id: "high", label: "High" },
+        ],
+      } as const;
+      let offersEffort = true;
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [instanceId]: entry },
+      }).pipe(
+        Effect.provideService(ModelCatalog.ModelCatalog, {
+          current: () =>
+            Effect.sync((): ModelCatalog.ProviderCatalog => ({
+              defaultChatModel: undefined,
+              models: [
+                {
+                  slug: "synthetic",
+                  name: "Synthetic",
+                  status: "current",
+                  adapter: {},
+                  profileAdapter: {},
+                  capabilities: offersEffort ? { optionDescriptors: [effort] } : null,
+                },
+              ],
+            })),
+          bundled: () => undefined,
+          refreshInBackground: Effect.void,
+        }),
+      );
+      const original = (yield* registry.getInstance(instanceId))!;
+      const before = yield* original.snapshot.getSnapshot;
+      const first = original.orchestrationAdapter;
+      const retired = yield* first.retired!.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* first
+        .openSession({
+          threadId: ThreadId.make("old"),
+          providerSessionId: ProviderSessionId.make("old"),
+          modelSelection: { instanceId, model: "synthetic" },
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        })
+        .pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+      const config = { modelEffortDefaults: { synthetic: "high" } };
+      yield* mutator.reconcile({ [instanceId]: { ...entry, config } });
+      yield* first.superseded!;
+      expect(retired.pollUnsafe()).toBeUndefined();
+      const next = (yield* registry.getInstance(instanceId))!;
+      const snapshot = yield* next.snapshot.refresh;
+      expect(snapshot.models[0]?.capabilities?.optionDescriptors?.[0]?.currentValue).toBe("high");
+      expect(ProviderRegistry.mergeProviderSnapshot(snapshot, before).models).toEqual(
+        before.models,
+      );
+      offersEffort = false;
+      const refreshed = yield* next.snapshot.refresh;
+      expect(
+        ProviderRegistry.mergeProviderSnapshot(snapshot, refreshed).models[0]?.capabilities,
+      ).toBeNull();
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry, config: { ...config, launchArgs: "--verbose" } },
+      });
+      yield* Fiber.join(retired);
     }).pipe(Effect.provide(layerTest)),
   );
 

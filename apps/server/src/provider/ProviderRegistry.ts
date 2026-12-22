@@ -362,10 +362,20 @@ const mergeProviderModels = (
     if (!previousModel) {
       return model;
     }
-    const capabilities =
-      !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
-        ? previousModel.capabilities
-        : retainSelectDefaults(model.capabilities, previousModel.capabilities);
+    // Claude's instance effort can disappear on a settings edit or a manifest refresh.
+    const hadClaudeEffortDefault =
+      provider.driver === "claudeAgent" &&
+      !previousModel.isCustom &&
+      previousModel.capabilities?.optionDescriptors?.some(
+        (descriptor) => descriptor.id === "effort" && descriptor.currentValue !== undefined,
+      );
+    let capabilities = model.capabilities;
+    if (!hadClaudeEffortDefault) {
+      capabilities =
+        !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
+          ? previousModel.capabilities
+          : retainSelectDefaults(model.capabilities, previousModel.capabilities);
+    }
     const retainDefault = preserveDefault && previousModel.isDefault === true;
     if (capabilities === model.capabilities && !retainDefault) {
       return model;

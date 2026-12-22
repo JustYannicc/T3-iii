@@ -91,10 +91,11 @@ const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boo
 // permission, executable, environment, disable or removal change.
 function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean {
   const omitModels = (config: unknown) => {
-    // The first custom model turns an implicit default instance into an explicit config.
+    // The first catalog edit turns an implicit default instance into an explicit config.
     if (config == null) return {};
     if (typeof config !== "object" || Array.isArray(config)) return config;
     const { customModels: _models, ...rest } = config as Record<string, unknown>;
+    if (a.driver === "claudeAgent") delete rest.modelEffortDefaults;
     return rest;
   };
   return (

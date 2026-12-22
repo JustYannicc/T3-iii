@@ -926,6 +926,10 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    /** Built-in model slug to preferred effort, when offered by the current catalog. */
+    modelEffortDefaults: Schema.optionalKey(
+      Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
+    ).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),
     launchArgs: Schema.String.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
