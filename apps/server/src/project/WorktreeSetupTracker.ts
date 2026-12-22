@@ -76,8 +76,9 @@ export class WorktreeSetupTracker extends Context.Service<
     readonly holdWorkspace: (threadId: ThreadId) => Effect.Effect<Effect.Effect<void>>;
     readonly workspaceIsHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
     readonly awaitWorkspaceRelease: (threadId: ThreadId) => Effect.Effect<void>;
-    /** Why a launch with no run could not make its worktree; a new hold clears it. */
+    /** A new hold or committed move clears the failure from a launch with no run. */
     readonly failWorkspace: (threadId: ThreadId, detail: string) => Effect.Effect<void>;
+    readonly clearWorkspaceFailure: (threadId: ThreadId) => Effect.Effect<void>;
     readonly workspaceFailure: (threadId: ThreadId) => Effect.Effect<string | null>;
     readonly trackWorkspaceRetry: (
       threadId: ThreadId,
@@ -385,6 +386,11 @@ export const make = Effect.gen(function* () {
       workspaceFailures.set(threadId, detail);
     });
 
+  const clearWorkspaceFailure = (threadId: ThreadId) =>
+    Effect.sync(() => {
+      workspaceFailures.delete(threadId);
+    });
+
   const workspaceFailure = (threadId: ThreadId) =>
     Effect.sync(() => workspaceFailures.get(threadId) ?? null);
 
@@ -466,6 +472,7 @@ export const make = Effect.gen(function* () {
     workspaceIsHeld,
     awaitWorkspaceRelease,
     failWorkspace,
+    clearWorkspaceFailure,
     workspaceFailure,
     trackWorkspaceRetry,
     stopWorkspaceRetries,
