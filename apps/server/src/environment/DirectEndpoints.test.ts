@@ -422,7 +422,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
 });
 
 describe("DirectEndpoints over T3 Connect", () => {
-  effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
+  effectIt.effect.each([false, true])("listens only while enabled (cloud VM %s)", (cloudVm) =>
     Effect.gen(function* () {
       const tunnelWanted = yield* Queue.unbounded<boolean>();
       const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
@@ -450,6 +450,7 @@ describe("DirectEndpoints over T3 Connect", () => {
             ),
             Layer.succeed(HostProcess.Platform, "darwin"),
             Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+            Layer.succeed(DirectEndpoints.CloudMetadataProbe, Effect.succeed(cloudVm)),
             FileSystem.layerNoop({}),
             layerTailscaleUp,
             Layer.succeed(
@@ -464,10 +465,12 @@ describe("DirectEndpoints over T3 Connect", () => {
 
       // The listeners open with the link, before any device asks for an address.
       yield* Queue.offer(tunnelWanted, true);
-      expect(yield* Queue.take(listened)).toEqual(["192.168.1.10", "100.101.102.103"]);
-      expect(yield* service.resolve()).toEqual([
-        { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-      ]);
+      expect(yield* Queue.take(listened)).toEqual(
+        cloudVm ? ["100.101.102.103"] : ["192.168.1.10", "100.101.102.103"],
+      );
+      expect(yield* service.resolve()).toEqual(
+        cloudVm ? [] : [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }],
+      );
       yield* Queue.take(listened);
 
       yield* Queue.offer(tunnelWanted, false);
