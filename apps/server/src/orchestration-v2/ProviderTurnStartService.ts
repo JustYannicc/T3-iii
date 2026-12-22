@@ -2040,16 +2040,18 @@ export const layer: Layer.Layer<
         const settledHandoffs = projection.contextHandoffs.filter(
           (handoff) =>
             handoff.toProviderThreadId === providerThread.id &&
-            handoff.delivery?.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId &&
-            handoff.delivery?.status !== "pending",
+            handoff.delivery !== undefined &&
+            handoff.delivery.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId &&
+            handoff.delivery.status !== "pending",
         );
         const deliveredItemIds = new Set(
           settledHandoffs.flatMap((handoff) => handoff.delivery?.itemIds ?? []),
         );
-        const coveredItemIds = new Set([
-          ...deliveredItemIds,
-          ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
-        ]);
+        const coveredItemIds = new Set(deliveredItemIds);
+        for (const { history, delivery } of settledHandoffs) {
+          for (const id of history?.omittedItemIds ?? []) coveredItemIds.add(id);
+          for (const id of delivery?.omittedItemIds ?? []) coveredItemIds.add(id);
+        }
         const droppedAttemptIds = new Set(
           projection.providerTurns
             .filter((turn) => !isDeliveredProviderTurn(turn))
@@ -3235,8 +3237,10 @@ export const layer: Layer.Layer<
       const { routableSubagents } = projection;
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
         handoff: OrchestrationV2ContextHandoff,
+        firstWrite = false,
       ) {
         const updatedAt = yield* DateTime.now;
+        const { history: _history, ...record } = handoff;
         yield* eventSink.write({
           events: [
             {
@@ -3248,7 +3252,9 @@ export const layer: Layer.Layer<
               runId: run.id,
               providerInstanceId: run.providerInstanceId,
               occurredAt: updatedAt,
-              payload: { ...handoff, updatedAt },
+              payload: firstWrite
+                ? { ...handoff, updatedAt }
+                : { ...record, summaryText: "", bodyOmitted: true, updatedAt },
             },
           ],
         });
@@ -3267,6 +3273,8 @@ export const layer: Layer.Layer<
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
+          // Delivery is what first stores a retry handoff; every other one is already stored.
+          const unstoredHandoffIds = new Set(retryHandoffIds);
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
@@ -3283,7 +3291,10 @@ export const layer: Layer.Layer<
                       ...history,
                     }),
                 }),
-            persist: persistHandoff,
+            persist: (handoff) =>
+              persistHandoff(handoff, unstoredHandoffIds.has(handoff.id)).pipe(
+                Effect.tap(() => Effect.sync(() => unstoredHandoffIds.delete(handoff.id))),
+              ),
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;

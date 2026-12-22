@@ -515,7 +515,28 @@ it.effect.each(["sqlite"] as const)(
           results: [{ url: "https://example.com/docs", snippet: "page body" }],
         },
       });
+      const command = "x".repeat(1_999) + "🚀" + "a".repeat(97_999);
+      const largeInputId = TurnItemId.make("large-command-input");
+      yield* store.apply({
+        id: EventId.make("large-command-input-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: { ...item, id: largeInputId, input: command, title: command, output: "ok" },
+      });
       const switchItems = yield* store.getProviderSwitchHistory(threadId, [oldRunId]);
+      const largeInput = switchItems.find((entry) => entry.id === largeInputId);
+      assert.ok(
+        largeInput && !("skipped" in largeInput) && largeInput.type === "command_execution",
+      );
+      assert.equal(largeInput.input, "x".repeat(1_999) + "\n[truncated]");
+      assert.equal(largeInput.title, largeInput.input);
+      assert.equal(largeInput.output, "ok");
+      const full = yield* store.getTurnItem({ threadId, itemId: largeInputId });
+      assert.ok(full?.type === "command_execution");
+      assert.equal(full.input, command);
+      assert.equal(full.title, command);
       const tool = switchItems.find((entry) => entry.id === "attachment:recording");
       assert.ok(tool && !("skipped" in tool) && tool.type === "dynamic_tool");
       assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");
