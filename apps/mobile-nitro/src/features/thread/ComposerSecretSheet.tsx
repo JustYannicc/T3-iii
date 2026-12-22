@@ -36,8 +36,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Chip } from "./AgentRequestCards.tsx";
-import { RequestField } from "./RequestCards.tsx";
+import { Chip, RequestField } from "./RequestCards.tsx";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
