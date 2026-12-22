@@ -7200,6 +7200,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           >;
         }>({ userTurns: new Map(), reports: new Map() });
         const backgroundedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        const subagentShellNotices = new WeakSet<SDKMessage>();
         // Nested subagent completions notify their owner and never wake the root.
         const nestedSubagentTaskIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         const isNestedSubagentTask = (taskId: string) =>
@@ -8006,6 +8007,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Effect.map((all) => rosterForNativeThread(all, nativeThreadId).has(taskId)),
           );
 
+        // Claude can remove a task from the live roster before its notice arrives.
+        const taskForNotification = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          taskId: string,
+        ) {
+          return (
+            (yield* Ref.get(pendingBackgroundTasksByNativeThread))
+              .get(nativeThreadId)
+              ?.get(taskId) ??
+            (yield* Ref.get(lastProviderThreadByNativeThread))
+              .get(nativeThreadId)
+              ?.pendingBackgroundTasks?.find((task) => task.taskId === taskId)
+          );
+        });
+
         const taskIdSetForNativeThread = (
           all: ReadonlyMap<string, Set<string>>,
           nativeThreadId: string,
@@ -8144,7 +8160,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             bufferedResultArrivals.get(answered)?.lastNoticeOrdinal ?? lastNoticeOrdinal;
           const released = [...held.entries()].flatMap(([taskId, entry]) =>
             entry.noticeOrdinal <= through &&
-            entry.providerTurnId !== skipTurnId &&
+            (entry.providerTurnId !== skipTurnId || wake?.runId !== undefined) &&
             (wake === undefined || entry.runId === wake.runId)
               ? [taskId]
               : [],
@@ -11640,13 +11656,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   liveQuery.lastTurn === input.context;
                 const held = heldTurnNotificationsByNativeThread.get(nativeThreadId);
                 if (held !== undefined) {
-                  const heldForTurn = [...held.entries()].flatMap(([taskId, entry]) =>
-                    entry.providerTurnId === input.context.providerTurnId ? [taskId] : [],
-                  );
                   yield* releaseHeldTurnNotifications(
                     nativeThreadId,
                     input.result,
                     input.context.providerTurnId,
+                  );
+                  const heldForTurn = [...held.entries()].flatMap(([taskId, entry]) =>
+                    entry.providerTurnId === input.context.providerTurnId ? [taskId] : [],
                   );
                   if (heldForTurn.length > 0) {
                     yield* markWakeEligibleOpaqueBackgroundTasks(nativeThreadId, heldForTurn);
@@ -11982,7 +11998,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Claude delivers a subagent-owned task's notice to that subagent, so no root turn replays it.
           const isPendingTaskNotification =
             isNotification &&
-            Reflect.get(message, "owned_by_subagent") !== true &&
+            !subagentShellNotices.has(message) &&
             (yield* isWakeEligibleOpaqueBackgroundTaskOnNativeThread(
               wakeInput.nativeThreadId,
               message.task_id,
@@ -12601,18 +12617,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const turn = input.activeContext;
             const notifiedTask =
               turn !== null &&
+              !subagentShellNotices.has(message) &&
               turn === (yield* Ref.get(activeTurn)) &&
               (yield* isWakeEligibleOpaqueBackgroundTaskOnNativeThread(
                 input.nativeThreadId,
                 message.task_id,
               ))
-                ? (rosterForNativeThread(
-                    yield* Ref.get(pendingBackgroundTasksByNativeThread),
-                    input.nativeThreadId,
-                  ).get(message.task_id) ??
-                  (yield* Ref.get(lastProviderThreadByNativeThread))
-                    .get(input.nativeThreadId)
-                    ?.pendingBackgroundTasks?.find((task) => task.taskId === message.task_id))
+                ? yield* taskForNotification(input.nativeThreadId, message.task_id)
                 : undefined;
             const removed = yield* clearPendingBackgroundTask(
               input.nativeThreadId,
@@ -14629,6 +14640,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const message = input.message;
           const context = yield* Ref.get(activeTurn);
           const liveQuery = yield* Ref.get(queryContext);
+          // A lifecycle result can answer a held notice on either side of the prompt echo.
+          if (
+            context !== null &&
+            liveQuery?.query === input.query &&
+            isClaudeTaskNotificationOriginResult(message) &&
+            message.origin.runId !== undefined &&
+            isClaudeEmptyTaskNotificationSuccess(message)
+          ) {
+            yield* releaseHeldTurnNotifications(liveQuery.nativeThreadId, message);
+          }
           // The API answering again is recovery; a long text or tool input block emits nothing
           // else. Judged here, in arrival order: held and buffered frames are handled later.
           if (
@@ -14751,6 +14772,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // Foreign output already streamed; exclude its result so only the prompt's own echoing result settles the turn.
             if (isClaudeTaskNotificationOriginResult(message)) {
+              if (message.origin.runId !== undefined) {
+                yield* releaseHeldTurnNotifications(liveQuery.nativeThreadId, message);
+              }
               yield* clearWakeReports(liveQuery.nativeThreadId);
             }
             yield* Effect.logInfo("orchestration-v2.claude-result-for-other-turn", {
@@ -16056,6 +16080,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* markOpenedNativeThread(nativeThreadId);
           }
           const newestTaskRuns = new Map<string, string>();
+          const subagentShellIds = new Set<string>();
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
@@ -16070,6 +16095,33 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     // Run ids of one task sort in the order its runs opened, so an older one is late.
                     if (message.run_id < (newestTaskRuns.get(message.task_id) ?? "")) return;
                     newestTaskRuns.set(message.task_id, message.run_id);
+                  }
+                  // Some CLIs mark ownership only at launch. A shell owned by a subagent
+                  // can appear in a grouped report without owing the root its own wake.
+                  if (
+                    message.type === "system" &&
+                    message.subtype === "task_started" &&
+                    isClaudeNonSubagentTask(message)
+                  ) {
+                    if (Reflect.get(message, "owned_by_subagent") === true) {
+                      subagentShellIds.add(message.task_id);
+                    } else {
+                      subagentShellIds.delete(message.task_id);
+                    }
+                  }
+                  if (message.type === "system" && message.subtype === "task_notification") {
+                    const parent = (yield* taskForNotification(
+                      context.nativeThreadId,
+                      message.task_id,
+                    ))?.parentTaskId;
+                    if (
+                      subagentShellIds.delete(message.task_id) ||
+                      Reflect.get(message, "owned_by_subagent") === true ||
+                      (parent !== undefined &&
+                        (yield* Ref.get(sessionSubagentsByTaskId)).has(parent))
+                    ) {
+                      subagentShellNotices.add(message);
+                    }
                   }
                   let firstInit = false;
                   if (
