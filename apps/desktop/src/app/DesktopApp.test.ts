@@ -216,7 +216,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(BrowserImport.BrowserImport, {}),
           Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {}),
           Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {}),
-          Layer.mock(DesktopCliCommand.DesktopCliCommand, {}),
+          Layer.mock(DesktopCliCommand.DesktopCliCommand, {
+            installOnFirstLaunch: stub.localEnvironmentEnabled ? Effect.void : stub.record("install"),
+          }),
           Layer.mock(DesktopClientSettings.DesktopClientSettings, {}),
           Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
           Layer.mock(DesktopIpc.DesktopIpc, {}),
@@ -346,7 +348,7 @@ it.effect.each([false])(
 );
 
 it.effect(
-  "points a stale t3 launcher at the updated AppImage and accepts t3 <dir> with Local environment off",
+  "opens the viewer without installing t3 or replacing an existing launcher",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -360,14 +362,12 @@ it.effect(
       const removedAppImage = path.join(baseDir, "T3-Code-0.1.6-x86_64.AppImage");
       const updatedAppImage = path.join(baseDir, "T3-Code-0.1.7-x86_64.AppImage");
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
-      yield* fs.writeFileString(
-        launcher,
-        DesktopCliShim.renderCliShim({
-          target: { kind: "appimage", appImage: removedAppImage, executableName: "t3code" },
-          shimPath: launcher,
-          t3Home: baseDir,
-        }),
-      );
+      const existing = DesktopCliShim.renderCliShim({
+        target: { kind: "appimage", appImage: removedAppImage, executableName: "t3code" },
+        shimPath: launcher,
+        t3Home: baseDir,
+      });
+      yield* fs.writeFileString(launcher, existing);
       yield* fs.writeFileString(updatedAppImage, "", { mode: 0o755 });
       const windowStarted = yield* Deferred.make<void>();
       const activationStarted = yield* Deferred.make<void>();
@@ -391,12 +391,8 @@ it.effect(
       yield* (yield* DesktopShutdown.DesktopShutdown).request;
       yield* Fiber.join(app);
 
-      const content = yield* fs.readFileString(launcher);
-      assert.include(
-        content,
-        `app='${updatedAppImage}'`,
-        "startup left the t3 launcher pointing at the removed AppImage",
-      );
+      assert.equal(yield* fs.readFileString(launcher), existing);
+      assert.notInclude(events, "install", "startup tried to install the t3 command");
       assert.isTrue(
         yield* Deferred.isDone(activationStarted),
         "startup left the t3 <dir> control socket closed",

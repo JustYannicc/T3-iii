@@ -1,5 +1,7 @@
 # Install T3 Code
 
+> **Using T3-iii?** [Pair the viewer with your existing host](./single-host-viewer.md). The viewer leaves your local `t3` command alone. This page describes upstream T3 Code.
+
 T3 Code runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install T3 Code on the machine where your agents will run first.
 
 ## Requirements
