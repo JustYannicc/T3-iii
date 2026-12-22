@@ -1834,8 +1834,8 @@ const { DatabaseSync } = require("node:sqlite");
 const databasePath = ${JSON.stringify(databasePath)};
 const db = new DatabaseSync(databasePath);
 db.exec("PRAGMA journal_mode = WAL; CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY); PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO orchestration_events DEFAULT VALUES;");
-// Sparse, so it is quick to make but still takes a while to copy.
-require("node:fs").truncateSync(databasePath, 512 * 1024 ** 2);
+// Span more than one copy chunk.
+require("node:fs").truncateSync(databasePath, 12 * 1024 ** 2);
 process.on("message", (message) => { if (message.type === "stop") process.exit(0); });
 process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databasePath });
 `;
@@ -1854,26 +1854,17 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databaseP
         }),
       );
       const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-      const watchers: Array<NodeFS.FSWatcher> = [];
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          Object.defineProperty(process, "platform", platform);
-          for (const watcher of watchers) watcher.close();
-        }),
+        Effect.sync(() => Object.defineProperty(process, "platform", platform)),
       );
-      const whenCreated = (directory: string, matches: (name: string) => boolean) =>
-        new Promise<string>((resolve) => {
-          const watcher = NodeFS.watch(directory, () => check());
-          watchers.push(watcher);
-          const check = () => {
-            const name = NodeFS.readdirSync(directory).find(matches);
-            if (name === undefined) return;
-            watcher.close();
-            resolve(path.join(directory, name));
-          };
-          check();
-        });
-      const copying = Promise.withResolvers<void>();
+      // macOS can deliver the filesystem notification after the entire copy has finished.
+      // Stop just after the first chunk has been written, while both files are still open.
+      const handle = yield* Effect.promise(() => NodeFSP.open(statePath, "r"));
+      const fileHandle: NodeFSP.FileHandle = Object.getPrototypeOf(handle);
+      yield* Effect.promise(() => handle.close());
+      const write = fileHandle.writeFile;
+      using writes = vi.spyOn(fileHandle, "writeFile");
+      let stoppedDuringCopy = false;
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
@@ -1883,20 +1874,20 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databaseP
             readFreeBytes: () => Promise.resolve(1024 ** 4),
             readCloneMetadataSpace: () => Promise.resolve(undefined),
             // Runs just before the copy; the fake runtimes only start on the real platform.
-            canClone: async (_source, backupRoot) => {
+            canClone: async () => {
               Object.defineProperty(process, "platform", { ...platform, value: "win32" });
-              void whenCreated(backupRoot, (name) => name.endsWith(".staging"))
-                .then((staging) => whenCreated(staging, (name) => name === "database"))
-                .then(() => copying.resolve());
+              writes.mockImplementationOnce(async function (this: NodeFSP.FileHandle, ...args) {
+                await write.apply(this, args);
+                stoppedDuringCopy = true;
+                void launcher.stop("SIGTERM");
+              });
               return false;
             },
           },
         },
       );
-      const running = launcher.run();
-      yield* Effect.promise(() => Promise.race([copying.promise, running]));
-      yield* Effect.promise(() => launcher.stop("SIGTERM"));
-      yield* Effect.promise(() => running);
+      yield* Effect.promise(() => launcher.run());
+      assert.isTrue(stoppedDuringCopy);
 
       const state = yield* Effect.promise(() => readServiceState(statePath));
       assert.equal(state.update?.status, "pending");
