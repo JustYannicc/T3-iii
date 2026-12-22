@@ -24,6 +24,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { UptimeHistory } from "./alwaysOn.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
@@ -365,6 +366,15 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
+  it.effect("leaves an always-on single host on its installed runtime", () =>
+    Effect.gen(function* () {
+      const { order, urls } = yield* makeHarness();
+      yield* TestClock.adjust("1 hour");
+      expect(urls).toEqual([]);
+      expect(order).toEqual([]);
+    }),
+  );
+
   it.effect("stages the runtime without asking the launcher to restart", () =>
     Effect.gen(function* () {
       const { selfUpdate, order } = yield* makeHarness();
@@ -415,7 +425,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         expect((yield* Fiber.join(install)).updateId).toBe("launcher-id");
         expect(transfers).toEqual(["download"]);
         expect(order).toEqual(["extract", "preflight", "preflight", "accept"]);
-      }),
+      }).pipe(Effect.provide(SingleHost.layerStockForTests)),
   );
 
   it.effect("keeps preparing after the progress stream closes", () =>

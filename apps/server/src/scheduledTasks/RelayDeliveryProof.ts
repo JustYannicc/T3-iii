@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { SingleHost } from "../policy/singleHost.ts";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CloudMintKeys from "../cloud/CloudMintKeys.ts";
@@ -48,6 +49,8 @@ export class RelayDeliveryProof extends Context.Service<
 >()("t3/scheduledTasks/RelayDeliveryProof") {}
 
 const make = Effect.gen(function* () {
+  // Never use an old link or refresh relay keys on a directly paired host.
+  if (yield* SingleHost) return RelayDeliveryProof.of({ verify: () => Effect.succeed(direct) });
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const mintKeys = yield* CloudMintKeys.CloudMintKeys;

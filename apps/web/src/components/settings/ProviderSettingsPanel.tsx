@@ -590,7 +590,6 @@ export function EnvironmentProviderSettings({
   const canAddProvider =
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
@@ -1189,14 +1188,7 @@ export function EnvironmentProviderSettings({
           settingKeys={["autoUpdateProviders"]}
           description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
           control={
-            <Switch
-              checked={settings.autoUpdateProviders}
-              disabled={readOnly || !canManageProviders}
-              onCheckedChange={(checked) =>
-                updateSettings({ autoUpdateProviders: Boolean(checked) })
-              }
-              aria-label={gt`Automatically update provider CLIs`}
-            />
+            <Switch checked={false} disabled aria-label={gt`Automatically update provider CLIs`} />
           }
         />
         <SettingsRow

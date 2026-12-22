@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import { FetchHttpClient } from "effect/http";
 
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import { allowedFor, relayLayer } from "./relayTracing.ts";
 
 const tracesTo = (policy?: ManagedPolicyDocument) =>
@@ -22,13 +23,14 @@ const tracesTo = (policy?: ManagedPolicyDocument) =>
 
 it.effect("a policy with telemetry off stops relay tracing to T3 Connect", () =>
   Effect.gen(function* () {
-    assert.isTrue(yield* tracesTo());
+    assert.isFalse(yield* tracesTo());
+    assert.isTrue(yield* tracesTo().pipe(Effect.provide(SingleHost.layerStockForTests)));
     assert.isFalse(
       yield* tracesTo({
         schemaVersion: 1,
         organization: "Example Corp",
         limits: { telemetry: false },
-      }),
+      }).pipe(Effect.provide(SingleHost.layerStockForTests)),
     );
   }),
 );

@@ -5,6 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as KeepAwake from "../background/KeepAwake.ts";
 import { forkParked } from "../serverActivation.ts";
+import { SingleHost } from "../policy/singleHost.ts";
 import * as Settings from "../serverSettings.ts";
 import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
@@ -15,6 +16,8 @@ const DAY_MS = 86_400_000;
 export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   machineBusy: Effect.Effect<boolean>,
 ) {
+  // An existing release deadline or a stored preference must never install a CLI on this host.
+  if (yield* SingleHost) return;
   const settings = yield* Settings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
   const isEligible = Effect.gen(function* () {

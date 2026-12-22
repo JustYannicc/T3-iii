@@ -28,6 +28,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import * as Settings from "../serverSettings.ts";
 import * as ProviderAutoUpdate from "./ProviderAutoUpdate.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -384,6 +385,7 @@ describe("providerMaintenanceRunner", () => {
         Ref.get(busyFromRead),
       ]).pipe(Effect.map(([busy, read, busyFrom]) => busy || read >= busyFrom));
       const sweep = ProviderAutoUpdate.sweep(machineBusy).pipe(
+        Effect.provide(SingleHost.layerStockForTests),
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
@@ -511,10 +513,14 @@ describe("providerMaintenanceRunner", () => {
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
-      yield* firstSweepAfterStart;
+      const stockSweep = firstSweepAfterStart.pipe(Effect.provide(SingleHost.layerStockForTests));
+      yield* stockSweep;
       assert.deepStrictEqual(installed, []);
       yield* TestClock.adjust("1 day");
+      // A single host leaves a due release alone, even with automatic updates saved as on.
       yield* firstSweepAfterStart;
+      assert.deepStrictEqual(installed, []);
+      yield* stockSweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
     }).pipe(
       Effect.provide(

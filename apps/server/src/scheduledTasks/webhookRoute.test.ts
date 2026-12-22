@@ -29,6 +29,7 @@ import { CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "..
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { makeScheduledTaskServiceLayer } from "../../testkit/ScheduledTaskHarness.ts";
@@ -87,6 +88,7 @@ const makeWebhookRouteHarness = (
   trigger: (
     request: WebhookTriggerRequest,
   ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>,
+  hostPolicy = Layer.empty,
 ) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
@@ -147,7 +149,12 @@ const makeWebhookRouteHarness = (
 
     const routes = HttpApiBuilder.layer(WebhookTestApi).pipe(
       Layer.provide(WebhookRoute.layer),
-      Layer.provide(RelayDeliveryProof.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+      Layer.provide(
+        RelayDeliveryProof.layer.pipe(
+          Layer.provide(hostPolicy),
+          Layer.provide(FetchHttpClient.layer),
+        ),
+      ),
       Layer.provide(layerObservedScheduledTasks),
       Layer.provide(Layer.mergeAll(layerWorkflows, ManagedPolicy.layerTest())),
       Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, secretStore)),
@@ -208,20 +215,23 @@ describe("webhook route", () => {
     ),
   );
 
-  it.effect("trusts the relay's delivery id and receive time only with its signed proof", () =>
+  it.effect.each([true, false])("checks relay metadata (single host: %s)", (singleHost) =>
     Effect.scoped(
       Effect.gen(function* () {
         const receivedAt = "2026-10-04T10:00:00.000Z";
         yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(receivedAt)));
         const received: Array<WebhookTriggerRequest> = [];
-        const { handler, environmentId } = yield* makeWebhookRouteHarness((request) => {
-          received.push(request);
-          return Effect.succeed({
-            _tag: "accepted",
-            deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
-            outcome: "accepted",
-          });
-        });
+        const { handler, environmentId } = yield* makeWebhookRouteHarness(
+          (request) => {
+            received.push(request);
+            return Effect.succeed({
+              _tag: "accepted",
+              deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
+              outcome: "accepted",
+            });
+          },
+          singleHost ? Layer.empty : SingleHost.layerStockForTests,
+        );
         const send = (path: string, headers: Record<string, string>) =>
           Effect.promise(() => handler(post(path, "{}", headers)));
         const relayHeaders = {
@@ -246,6 +256,12 @@ describe("webhook route", () => {
           privateKey: forged.privateKey,
         });
         yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-t3-relay-delivery": proof });
+        if (singleHost) {
+          expect(received).toHaveLength(1);
+          expect(received[0]?.relayDeliveryId).toBeUndefined();
+          expect(received[0]?.receivedAt).toBeUndefined();
+          return;
+        }
         yield* send("/api/hooks/id/tok", relayHeaders);
         yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-t3-relay-delivery": forgedProof });
         yield* send("/api/hooks/id/tok", {

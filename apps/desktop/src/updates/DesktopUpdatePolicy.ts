@@ -65,7 +65,14 @@ const make = Effect.gen(function* () {
             allowNightly: policy.allowNightly,
           }),
     ),
-    Effect.map(({ policy }) => policy),
+    // The upstream feed would replace this remote viewer with a different app.
+    Effect.map(({ policy }): UpdatePolicy => ({
+      ...policy,
+      mode: "off",
+      feedUrl: undefined,
+      allowNightly: false,
+      message: policy.mode === "off" ? policy.message : "Updates are off in T3-iii.",
+    })),
     Effect.catchTags({
       ManagedPolicyFileError: (error) =>
         logError("updates are off because the managed policy cannot be used", {

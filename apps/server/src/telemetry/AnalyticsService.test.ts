@@ -23,6 +23,7 @@ import type { ManagedPolicyDocument } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SingleHost from "../policy/singleHost.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 
@@ -169,7 +170,22 @@ const sendFor = (
     return batches;
   });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("single host", (it) => {
+  it.effect("does not send analytics even when enabled in the environment", () =>
+    Effect.gen(function* () {
+      const batches = yield* sendFor(1, respondWithStatus(204));
+      assert.deepEqual(batches, []);
+    }).pipe(Effect.provideService(HostProcess.Environment, {})),
+  );
+});
+
+const stockLayer = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  SingleHost.layerStockForTests,
+  Layer.succeed(HostProcess.Environment, {}),
+);
+it.layer(stockLayer)("AnalyticsService test", (it) => {
   it.effect.each([true, false])("refreshes the cached desktop telemetry setting %s", (cached) =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = {
