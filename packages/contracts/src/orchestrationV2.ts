@@ -1508,9 +1508,12 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       status: Schema.Literals(["pending", "injected", "inline"]),
       runId: Schema.optional(RunId),
       itemIds: Schema.Array(TurnItemId),
+      /** Items delivery dropped on top of `history.omittedItemIds`; older records repeat those here. */
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
   ),
+  /** Delivery events leave summaryText empty and omit history. Keep both from the stored handoff. */
+  bodyOmitted: Schema.optional(Schema.Literal(true)),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),
   createdByProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   createdAt: Schema.DateTimeUtc,

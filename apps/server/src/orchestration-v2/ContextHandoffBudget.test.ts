@@ -115,6 +115,7 @@ describe("handoff budget", () => {
       status: "injected",
       itemIds: [],
     });
+    assert.deepEqual(projectContextHandoffForWire({ ...projected, bodyOmitted: true }), projected);
     assert.equal(decodeHandoff(projected).id, handoff.id);
     assert.deepEqual(handoff.history?.messages, messages);
   });
@@ -591,6 +592,8 @@ describe("handoff delivery", () => {
           },
           persist: (value) =>
             Effect.sync(() => {
+              assert.deepEqual(value.history?.omittedItemIds, [omittedBeforeDelivery]);
+              assert.deepEqual(value.delivery?.omittedItemIds, [oversized.itemId]);
               durable = value;
             }),
         });
@@ -601,10 +604,6 @@ describe("handoff delivery", () => {
           durable.delivery?.itemIds,
           messages.map((item) => item.itemId),
         );
-        assert.deepEqual(durable.delivery?.omittedItemIds, [
-          omittedBeforeDelivery,
-          oversized.itemId,
-        ]);
         assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
       }),
   );
