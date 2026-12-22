@@ -1768,8 +1768,31 @@ export const makeClaudeQueryRunner = (
       return { refresh: tracker.refresh, work, settle: tracker.settle, stop };
     };
 
+    // close() can return while the CLI is still writing its transcript.
+    const closing = new Map<string, Promise<void>>();
+    const noteClosing = (key: string, exit: Promise<void>) => {
+      closing.set(key, exit);
+      void exit.then(() => closing.get(key) === exit && closing.delete(key));
+    };
+
     // The open span below is the tracing boundary for both attempts.
     const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
+      const configDir = (input.options.env ?? hostEnvironment).CLAUDE_CONFIG_DIR?.trim();
+      const home = configDir
+        ? path.resolve(input.options.cwd ?? ".", configDir)
+        : path.join(yield* HostProcess.HomeDirectory, ".claude");
+      const sessionKey = (id: string) => `${home}\0${id}`;
+      let key = sessionKey(input.options.resume ?? input.options.sessionId);
+      const lastExit = closing.get(key);
+      if (lastExit !== undefined) {
+        const exit = yield* Effect.promise(() => lastExit).pipe(Effect.timeoutOption("10 seconds"));
+        if (Option.isNone(exit)) {
+          if (closing.get(key) === lastExit) closing.delete(key);
+          yield* Effect.logWarning("orchestration-v2.claude-exit-timeout", {
+            threadId: input.threadId,
+          });
+        }
+      }
       const protocolLogger = makeClaudeAgentSdkProtocolLogger({
         nativeEventLogger,
         threadId: input.threadId,
@@ -1921,6 +1944,8 @@ export const makeClaudeQueryRunner = (
       let spawnedProcess: ClaudeSpawnedProcess | undefined;
       let processExited = false;
       let processExit: Promise<void> | undefined;
+      let stopped = false;
+      let closed = false;
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
         const child = spawnProcess(spawnOptions);
         spawnedProcess = child;
@@ -1936,6 +1961,10 @@ export const makeClaudeQueryRunner = (
               processExited = true;
               resolve();
             });
+          // Without a pid it never started. An abort emits "error" too, and "exit" follows.
+          child.once("error", () => {
+            if (!("pid" in child) || child.pid === undefined) resolve();
+          });
         });
         return child;
       };
@@ -2081,6 +2110,10 @@ export const makeClaudeQueryRunner = (
           Stream.tap((message) =>
             Effect.sync(() => {
               answered = true;
+              // `/clear` starts a new session in the same CLI.
+              if (message.type === "system" && message.subtype === "init" && message.session_id) {
+                key = sessionKey(message.session_id);
+              }
               if (isClaudeConversationNotFoundResult(message)) {
                 conversationMissing = true;
               }
@@ -2330,9 +2363,14 @@ export const makeClaudeQueryRunner = (
           Effect.mapError((cause) => queryRunnerError(cause, "listPermissionRules")),
         ),
         interrupt: Effect.tryPromise({
-          try: () => queryRuntime.interrupt(),
+          try: () => {
+            stopped = true;
+            return queryRuntime.interrupt();
+          },
           catch: (cause) => queryRunnerError(cause, "interrupt"),
         }).pipe(
+          // Rejected, so the CLI goes on and a later close is no Stop.
+          Effect.tapError(() => Effect.sync(() => (stopped = false))),
           Effect.tap(() =>
             logProtocolEvent({
               direction: "outgoing",
@@ -2344,9 +2382,13 @@ export const makeClaudeQueryRunner = (
           ),
         ),
         // A job started since the last poll is recorded before the CLI is told to exit.
-        close: Effect.suspend(() =>
-          processExited || descendants === undefined ? Effect.void : descendants.refresh,
-        ).pipe(
+        close: Effect.suspend(() => {
+          // A Stop waits for its own CLI, and a forced Stop gives it up. The first close decides,
+          // because the SDK then rejects every interrupt.
+          if (processExit && !stopped && !closed) noteClosing(key, processExit);
+          closed = true;
+          return processExited || descendants === undefined ? Effect.void : descendants.refresh;
+        }).pipe(
           Effect.andThen(Queue.shutdown(promptQueue)),
           Effect.andThen(closeClaudeQuery(queryRuntime)),
           Effect.tap(() =>
