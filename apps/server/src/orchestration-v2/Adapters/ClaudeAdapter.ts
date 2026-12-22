@@ -12903,7 +12903,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return;
           }
           if (context === (yield* Ref.get(activeTurn))) {
-            // The next tool round's request carries every notice held so far.
+            // A tool round folds in this turn's notices. The SDK gives no receipt for notices
+            // queued by earlier turns, so keep those until their wake results arrive.
             if (
               message.type === "user" &&
               message.parent_tool_use_id == null &&

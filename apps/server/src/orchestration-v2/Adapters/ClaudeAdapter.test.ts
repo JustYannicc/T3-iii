@@ -8499,9 +8499,23 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.claude.emitAndWait(F.assistantText("event"));
         yield* h.awaitContinuation(ordinal - 1);
         yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: ordinal });
+        const readsMonitor = later && ordinal === 3;
+        if (readsMonitor) {
+          yield* h.claude.emitAndWait(
+            F.assistantToolUse({ id: "toolu_read_monitor", name: "Read", input: {} }),
+          );
+          yield* h.claude.emitAndWait(
+            F.toolResult({ toolUseId: "toolu_read_monitor", content: "event" }),
+          );
+          yield* h.claude.emitAndWait(F.assistantText("event handled"));
+        }
         if (later && ordinal === 2) yield* h.claude.emitAndWait(commandNotice);
         yield* h.claude.emitAndWait(
-          F.result({ result: "event", origin: { kind: "task-notification" } }),
+          F.result({
+            result: readsMonitor ? "event handled" : "event",
+            numTurns: readsMonitor ? 2 : 1,
+            origin: { kind: "task-notification" },
+          }),
         );
         yield* h.awaitTerminal(ordinal);
         assert.sameMembers(
