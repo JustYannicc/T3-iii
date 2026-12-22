@@ -3,7 +3,7 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 export interface FileSaveCoordinatorOptions<A, E> {
   readonly debounceMs: number;
   readonly canPersist?: () => boolean;
-  readonly persist: (contents: string) => Promise<AtomCommandResult<A, E>>;
+  readonly persist: (contents: string) => Promise<AtomCommandResult<A, E> | null>;
   readonly onPendingChange: (pending: boolean) => void;
   /** Return false when another editor has newer unsaved contents. */
   readonly onConfirmed: (contents: string) => boolean | void;
@@ -83,20 +83,20 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     const contents = this.latestContents;
     const sentRevision = this.latestRevision;
     const result = await this.options.persist(contents);
-    const succeeded = result._tag === "Success";
+    const succeeded = result?._tag === "Success";
     const revision =
       succeeded && contents === this.latestContents ? this.latestRevision : sentRevision;
     let confirmed = false;
     if (succeeded) {
       this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
-    } else {
+    } else if (result) {
       this.options.onFailed?.(result);
     }
 
     this.saving = false;
     const wroteLatest = revision === this.latestRevision;
-    const retry = this.retryFailedWrite && !succeeded && wroteLatest;
+    const retry = this.retryFailedWrite && result?._tag === "Failure" && wroteLatest;
     // Keep the retry for the newest draft when an older write finished first.
     if (wroteLatest) this.retryFailedWrite = false;
     if (wroteLatest && !retry) {

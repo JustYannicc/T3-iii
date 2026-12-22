@@ -198,6 +198,9 @@ describe("file save sessions in React", () => {
       [fileContentRevision("base")],
       [fileContentRevision("base")],
     ]);
+    changeFileSaveSession(target, "retired editor");
+    await vi.runAllTimersAsync();
+    expect(draft()?.replaces).toEqual([fileContentRevision("base")]);
     clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
   });
 

@@ -11,7 +11,6 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -44,7 +43,7 @@ export interface FileSaveSessionDeps {
   readonly persist: (
     target: FileSaveTarget,
     contents: string,
-  ) => Promise<AtomCommandResult<unknown, unknown>>;
+  ) => Promise<AtomCommandResult<unknown, unknown> | null>;
   readonly confirm: (target: FileSaveTarget, contents: string) => boolean;
   /**
    * Shows a failed write until the user or a timeout dismisses it, then calls `onDismissed`.
@@ -77,7 +76,7 @@ interface FileSaveSession {
 export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const sessions = new Map<string, FileSaveSession>();
   /** Dismisses each file's visible failure; it outlives the session that reported it. */
-  const visibleFailures = new Map<string, () => void>();
+  const visibleFailures = new Map<string, { dismiss: () => void; conflict: boolean }>();
 
   const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
     if (!deps.canPersist(target)) return;
@@ -98,24 +97,23 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       persist: (contents) => deps.persist(target, contents),
       // A successful write means the file saves again, so an earlier failure is outdated.
       onConfirmed: (contents) => {
-        const dismissFailure = visibleFailures.get(key);
+        const failure = visibleFailures.get(key);
         visibleFailures.delete(key);
-        dismissFailure?.();
+        failure?.dismiss();
         return deps.confirm(target, contents);
       },
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
         const previous = visibleFailures.get(key);
-        if (previous) {
-          const error = result._tag === "Failure" && squashAtomCommandFailure(result);
-          if (!(error instanceof ProjectWriteFileError && error.failure === "changed_on_disk"))
-            return;
-          previous();
-        }
+        const error = result._tag === "Failure" && squashAtomCommandFailure(result);
+        const conflict =
+          error instanceof ProjectWriteFileError && error.failure === "changed_on_disk";
+        if (previous && (previous.conflict || !conflict)) return;
+        previous?.dismiss();
         const dismiss = deps.reportFailure(target, result, () => {
-          if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
+          if (visibleFailures.get(key)?.dismiss === dismiss) visibleFailures.delete(key);
         });
-        visibleFailures.set(key, dismiss);
+        visibleFailures.set(key, { dismiss, conflict });
       },
       onSettled: () => {
         if (!session.flushingOnRelease) return;
@@ -201,7 +199,7 @@ const fileSaveSessions = createFileSaveSessions({
   },
   persist: async ({ environmentId, cwd, relativePath }, contents) => {
     const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
-    if (!unsaved || unsaved.data.contents !== contents) return AsyncResult.success(undefined);
+    if (!unsaved || unsaved.data.contents !== contents) return null;
     const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
       environmentId,
       input: { cwd, relativePath, contents, ifRevisions: unsaved.replaces },
