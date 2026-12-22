@@ -1516,7 +1516,7 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
   ),
-  /** Set only on stored events: `summaryText` and `history` are left out and the projection keeps its own. */
+  /** Delivery events leave summaryText empty and omit history. Keep both from the stored handoff. */
   bodyOmitted: Schema.optional(Schema.Literal(true)),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),
   createdByProviderInstanceId: Schema.NullOr(ProviderInstanceId),

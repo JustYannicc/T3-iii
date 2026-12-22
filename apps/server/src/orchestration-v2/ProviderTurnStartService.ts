@@ -2071,19 +2071,18 @@ export const layer: Layer.Layer<
         const settledHandoffs = projection.contextHandoffs.filter(
           (handoff) =>
             handoff.toProviderThreadId === providerThread.id &&
-            handoff.delivery?.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId &&
-            handoff.delivery?.status !== "pending",
+            handoff.delivery !== undefined &&
+            handoff.delivery.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId &&
+            handoff.delivery.status !== "pending",
         );
         const deliveredItemIds = new Set(
           settledHandoffs.flatMap((handoff) => handoff.delivery?.itemIds ?? []),
         );
-        const coveredItemIds = new Set([
-          ...deliveredItemIds,
-          ...settledHandoffs.flatMap((handoff) => [
-            ...(handoff.history?.omittedItemIds ?? []),
-            ...(handoff.delivery?.omittedItemIds ?? []),
-          ]),
-        ]);
+        const coveredItemIds = new Set(deliveredItemIds);
+        for (const { history, delivery } of settledHandoffs) {
+          for (const id of history?.omittedItemIds ?? []) coveredItemIds.add(id);
+          for (const id of delivery?.omittedItemIds ?? []) coveredItemIds.add(id);
+        }
         const droppedAttemptIds = new Set(
           projection.providerTurns
             .filter((turn) => !isDeliveredProviderTurn(turn))

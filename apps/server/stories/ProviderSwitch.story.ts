@@ -369,13 +369,15 @@ describe("Spec: Provider Switch & Context Handoff", () => {
             event.type === "context-handoff.updated" ? [event.payload] : [],
           );
           assert.deepEqual(
-            written.map(({ delivery, history }) => [delivery?.status, history !== undefined]),
-            [
-              [undefined, true],
-              ["pending", false],
-              ["inline", false],
-            ],
+            written.map((entry) => entry.delivery?.status),
+            [undefined, "pending", "inline"],
           );
+          assert.isDefined(written[0]?.history);
+          for (const update of written.slice(1)) {
+            assert.isTrue(update.bodyOmitted);
+            assert.isUndefined(update.history);
+            assert.equal(update.summaryText, "");
+          }
         }),
       );
     },

@@ -1486,19 +1486,6 @@ function preserveCompletionDelivery(
   return { ...next, completionDelivery: current.completionDelivery };
 }
 
-function withStoredHandoffBody(
-  current: OrchestrationV2ContextHandoff | undefined,
-  next: OrchestrationV2ContextHandoff,
-): OrchestrationV2ContextHandoff {
-  const { bodyOmitted, ...record } = next;
-  if (bodyOmitted !== true || current === undefined) return record;
-  return {
-    ...record,
-    summaryText: current.summaryText,
-    ...(current.history === undefined ? {} : { history: current.history }),
-  };
-}
-
 export function emptyProjection<
   Init extends Pick<
     Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>,
@@ -1720,17 +1707,24 @@ export function applyToProjection(
       };
     case "checkpoint.rollback-requested":
       return base;
-    case "context-handoff.updated":
+    case "context-handoff.updated": {
+      const { bodyOmitted, ...record } = event.payload;
+      if (!bodyOmitted)
+        return { ...base, contextHandoffs: upsertById(base.contextHandoffs, record) };
+      // Like the SQL UPDATE, a delivery alone cannot create a handoff.
       return {
         ...base,
-        contextHandoffs: upsertById(
-          base.contextHandoffs,
-          withStoredHandoffBody(
-            base.contextHandoffs.find((handoff) => handoff.id === event.payload.id),
-            event.payload,
-          ),
+        contextHandoffs: base.contextHandoffs.map((current) =>
+          current.id === record.id
+            ? {
+                ...record,
+                summaryText: current.summaryText,
+                ...(current.history === undefined ? {} : { history: current.history }),
+              }
+            : current,
         ),
       };
+    }
     case "context-transfer.created":
     case "context-transfer.updated":
       return {
