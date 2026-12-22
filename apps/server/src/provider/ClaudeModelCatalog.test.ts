@@ -1,10 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 
+import { compileClaudeModelSelection } from "../claudeModelOptions.ts";
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,
+  capClaudeCatalogEffort,
   claudeReportedModels,
   formatClaudeVersionUpgradeMessage,
   getClaudeCatalogModelCapabilities,
@@ -34,7 +36,12 @@ const manifest = (): ModelManifestData => ({
                 id: "effort",
                 label: "Reasoning",
                 type: "select",
-                options: [{ id: "extreme", label: "Extreme", isDefault: true }],
+                currentValue: "medium",
+                options: [
+                  { id: "medium", label: "Medium", isDefault: true },
+                  { id: "high", label: "High" },
+                  { id: "extreme", label: "Extreme" },
+                ],
               },
               {
                 id: "contextWindow",
@@ -75,6 +82,28 @@ const catalogFromManifest = (data: ModelManifestData) =>
   resolveClaudeModelCatalog(resolveProviderCatalog(data, CLAUDE) ?? undefined);
 
 describe("Claude model catalog", () => {
+  it("publishes and sends the instance effort for a built-in model without changing explicit picks", () => {
+    const source = resolveProviderCatalog(manifest(), CLAUDE)!;
+    const slug = "claude-synthetic-next";
+    const catalog = resolveClaudeModelCatalog(source, { [slug]: "high" });
+    const selection = { instanceId: ProviderInstanceId.make("team"), model: "synthetic" };
+    const models = resolveClaudeModelsForVersion(catalog, "3.2.0");
+    const [model] = capClaudeCatalogEffort(catalog, models, [{ maxEffortLevel: "medium" }]);
+    const effort = model?.capabilities?.optionDescriptors?.find(({ id }) => id === "effort");
+    assert.strictEqual(effort?.currentValue, "high");
+    assert.deepStrictEqual(
+      effort?.type === "select" && effort.options.filter((option) => option.isDefault),
+      [{ id: "high", label: "High (capped to Medium)", isDefault: true }],
+    );
+    assert.strictEqual(compileClaudeModelSelection(selection, catalog).effort, "high");
+    const explicit = { ...selection, options: [{ id: "effort", value: "medium" }] };
+    assert.strictEqual(compileClaudeModelSelection(explicit, catalog).effort, "medium");
+    for (const defaults of [undefined, { synthetic: "high" }, { [slug]: "max" }]) {
+      const other = resolveClaudeModelCatalog(source, defaults);
+      assert.strictEqual(compileClaudeModelSelection(selection, other).effort, "medium");
+    }
+  });
+
   it("resolves capacity from selected options and fixed catalog windows without guessing custom models", () => {
     const source = manifest();
     const profile = source.providers!.claudeAgent!.profiles.synthetic!;
