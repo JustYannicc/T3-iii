@@ -127,6 +127,30 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("classifies extensionless scripts with versioned Ruby shebangs", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const fixtures = {
+          direct: "#!/usr/bin/ruby3.3\nputs 1\n",
+          env: "#!/usr/bin/env ruby3.2\nputs 1\n",
+          other: "#!/usr/bin/env rubyist\nputs 1\n",
+        };
+        for (const [name, contents] of Object.entries(fixtures)) {
+          yield* writeTextFile(cwd, name, contents);
+        }
+        const result = yield* service.getMetadata({
+          paths: Object.keys(fixtures).map((name) => path.join(cwd, name)),
+        });
+        expect(result.entries).toEqual([
+          { kind: "file", byteLength: fixtures.direct.length, mimeType: "text/x-ruby" },
+          { kind: "file", byteLength: fixtures.env.length, mimeType: "text/x-ruby" },
+          { kind: "file", byteLength: fixtures.other.length },
+        ]);
+      }),
+    );
+
     // A file chip for `file://attacker.test/s/a.ts` in an agent's message sent
     // the Windows user's NTLM credentials to attacker.test as it rendered.
     it.effect("never stats a network path", () =>
@@ -531,7 +555,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect(yield* fileSystem.readFileString(file)).toBe("from an agent\n");
 
         yield* save("from an agent\n", "two\n");
+        // Somebody else, or a save whose answer got lost, already wrote this text.
 
+        // Two clients save at once, both from the text on disk.
         const saves = yield* Effect.forEach(
           ["a\n", "b\n"],
           (contents) => Effect.exit(save(contents, "from an agent\n")),
@@ -542,11 +568,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           Exit.isSuccess(saves[0]!) ? "a\n" : "b\n",
         );
 
+        // The editor opens at most 1 MiB, but a file can grow over that while somebody types.
         const large = "x".repeat(1024 * 1024 + 1);
         yield* writeTextFile(cwd, "notes.md", large);
         yield* save(`${large}y`, large);
         expect(yield* fileSystem.readFileString(file)).toBe(`${large}y`);
 
+        // A deleted file reads as empty, which is not the same as an empty file.
         yield* fileSystem.remove(file);
         const deleted = yield* Effect.flip(save("three\n", ""));
         expect(deleted._tag).toBe("WorkspaceFileChangedError");
@@ -570,6 +598,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             ifRevisions: [fileContentRevision("one\n")],
           });
 
+        // The service writes through node:fs/promises, whose ESM exports follow this object.
         const fsPromises: {
           writeFile: (target: string, contents: string, ...rest: Array<never>) => Promise<void>;
         } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
@@ -602,6 +631,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* Fiber.interrupt(first);
         const next = yield* Effect.forkChild(Effect.flip(save("notes.md", "next\n")));
         yield* save("other.md", "two\n");
+        // Two whole saves of another file take longer than the way to the disk that `next` has.
         yield* save("other.md", "two\n");
         expect(writes).toEqual(["first\n", "two\n"]);
 

@@ -92,7 +92,7 @@ export function useSecretRequestAnswer(environmentId: EnvironmentId, item: Secre
       inFlight.current = false;
     }
   };
-  return { submitting, error, setError, send, guarded };
+  return { submitting, error, setError, send, guarded, isInFlight: () => inFlight.current };
 }
 
 export function SecretRequestLinkButton(props: { readonly item: SecretRequestItem }) {

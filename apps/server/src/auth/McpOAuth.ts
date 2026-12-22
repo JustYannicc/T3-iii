@@ -35,6 +35,7 @@ import { HttpServerRequest } from "effect/http";
 import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { SingleHost } from "../policy/singleHost.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -637,6 +638,10 @@ export const layerMcpClientAuthenticator = Layer.effect(
         ),
       ),
     );
+    const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
+    // Without T3 Connect the hosted app cannot reach this server; link to the origin the client used.
+    const threadLinkOrigin = (request: HttpServerRequest.HttpServerRequest) =>
+      connectAllowed ? hostedAppUrl : requestUrls(request).issuer;
     return McpHttpServer.McpClientAuthenticator.of({
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {
@@ -653,7 +658,9 @@ export const layerMcpClientAuthenticator = Layer.effect(
                   access: client.access,
                   linked: client.peerLink,
                   linkExpiresAt: client.linkExpiresAt,
-                  ...(client.peerLink || singleHost ? {} : { hostedAppUrl }),
+                  ...(client.peerLink || singleHost
+                    ? {}
+                    : { hostedAppUrl: threadLinkOrigin(request) }),
                 },
                 capabilities: new Set<McpInvocationContext.McpCapability>([
                   "orchestration",

@@ -494,6 +494,7 @@ it.effect(
   },
 );
 
+/** A named wait on a queued message that Send now moved into the running turn. */
 const waitForPromotedMessage = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sink = yield* EventSink.EventSinkV2;

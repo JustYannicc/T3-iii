@@ -34,6 +34,7 @@ import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
+// A file that was opened below the read limit can grow past it while somebody types.
 const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
 // libuv pool thread until the OS answers; no timeout or interruption frees it. Two lanes leave half of
@@ -687,20 +688,20 @@ export const make = Effect.gen(function* () {
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
     if (input.ifRevisions !== undefined) {
-      const disk: ProjectReadFileResult | null = yield* readTarget(
+      const disk = yield* readTarget(
         { ...input, allowMissing: true },
         { ...target, outsideRoot: false },
         SAVE_COMPARE_MAX_BYTES,
-      ).pipe(Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }));
-      if (disk && disk.exists !== false && !disk.truncated && disk.contents === input.contents) {
-        return { relativePath: target.relativePath };
-      }
-      if (
-        !disk ||
-        disk.exists === false ||
-        disk.truncated ||
-        !input.ifRevisions.includes(fileContentRevision(disk.contents))
-      ) {
+      ).pipe(
+        Effect.map(
+          (disk: ProjectReadFileResult) =>
+            disk.exists !== false && !disk.truncated ? disk.contents : null,
+        ),
+        Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }),
+      );
+      // A save whose reply was lost, or another client, may already have written this text.
+      if (disk === input.contents) return { relativePath: target.relativePath };
+      if (disk === null || !input.ifRevisions.includes(fileContentRevision(disk))) {
         return yield* new WorkspaceFileChangedError({
           workspaceRoot: input.cwd,
           relativePath: input.relativePath,
@@ -741,6 +742,7 @@ export const make = Effect.gen(function* () {
           operation: "write-file",
           cause,
         }),
+      // An interrupted write goes on in the OS, so the lock is kept until it is done.
     }).pipe(Effect.uninterruptible);
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
@@ -751,6 +753,7 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
+  // One at a time per file: two saves made from the same text must not both replace it.
   const writeLocks = yield* KeyedLock.make<string>();
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
@@ -758,6 +761,8 @@ export const make = Effect.gen(function* () {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
     const save = writeLocks.withLock(target.realTargetPath, writeTarget(input, target));
+    // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
+    // write starts, its interrupt still stops the save.
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.forkDetach(save).pipe(
         Effect.flatMap((fiber) =>

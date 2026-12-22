@@ -106,9 +106,9 @@ Traps that have broken multiple adapters:
 - **Work outliving a turn.** Background tasks, subagents, and provider-initiated continuations can
   report after T3's turn settles. Route subagent updates by subagent (not active run), request
   continuations when needed, and report pending background work so idle cleanup does not kill the
-  session. A server the agent started can also end with the provider process even when the provider
-  reports no background work. Check for a listening server before optional process replacement.
-  With port discovery disabled, this check returns false.
+  session. A detached server the agent started, such as a dev server or a database, can also end with
+  the provider process without being reported by the provider. Check for a listening server before
+  optional process replacement. With port discovery disabled, this check returns false.
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.
 - **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when

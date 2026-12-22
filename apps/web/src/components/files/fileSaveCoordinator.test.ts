@@ -45,6 +45,7 @@ describe("FileSaveCoordinator", () => {
     expect(persist).toHaveBeenLastCalledWith("latest");
     expect(onPendingChange.mock.calls.at(-1)).toEqual([false]);
 
+    // Taking an edit back during a write leaves nothing to save after it.
     const thirdWrite = deferred();
     persist.mockReturnValueOnce(thirdWrite.promise);
     coordinator.change("third");

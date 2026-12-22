@@ -182,6 +182,7 @@ describe("project query refresh", () => {
       expect(query.data).toBeNull();
       expect(query.isFile).toBe(false);
 
+      // A confirmed saved overlay kept for a closed preview must not mask the same error.
       registry.set(optimistic, {
         saved: true,
         confirmingQuery: read,
@@ -192,11 +193,28 @@ describe("project query refresh", () => {
       expect(savedQuery.data).toBeNull();
       expect(savedQuery.isFile).toBe(false);
 
-      registry.set(optimistic, { saved: false, data: file("unsaved draft"), replaces: [] });
+      // An unsaved draft stays visible so the user does not lose edits.
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: false,
+      });
       expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data?.contents).toBe(
         "unsaved draft",
       );
-      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts", false).data).toBeNull();
+
+      // An open attachment can have the name of a file whose draft waits for a decision.
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: true,
+      });
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts", false)).toMatchObject({
+        data: null,
+        changedOnDisk: false,
+      });
     } finally {
       registry.dispose();
       atomHooks.registry = null;

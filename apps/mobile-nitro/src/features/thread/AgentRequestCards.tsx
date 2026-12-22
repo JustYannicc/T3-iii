@@ -41,7 +41,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -50,7 +50,7 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecrets } from "../../ui/uikit.ts";
+import { confirmAlert, promptSecrets } from "../../ui/uikit.ts";
 import { Switch } from "../settings/controls.tsx";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
@@ -100,6 +100,20 @@ export function AgentRequestCard(props: {
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
+
+type FillSecret = (value: string, consume: () => void) => boolean;
+const pendingRequests = new Map<string, Set<FillSecret>>();
+
+/** Fills the newest pending secret request in a thread that can take one value. */
+export function fillPendingSecretRequest(
+  environmentId: EnvironmentId,
+  threadId: string,
+  value: string,
+  consume: () => void,
+) {
+  const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
+  return requests ? [...requests].reverse().some((fill) => fill(value, consume)) : false;
+}
 
 function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -163,7 +177,7 @@ function PendingSecretRequest(props: {
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
-  const { submitting, error, setError, guarded, ...answer } = useSecretRequestAnswer(
+  const { submitting, error, setError, guarded, isInFlight, ...answer } = useSecretRequestAnswer(
     props.environmentId,
     item,
   );
@@ -193,6 +207,39 @@ function PendingSecretRequest(props: {
         values: Object.fromEntries(inputs.map((input, index) => [input.key, typed[index] ?? ""])),
       });
     });
+  const fill = useEffectEvent((value: string, consume: () => void) => {
+    const [input] = inputs;
+    if (
+      isInFlight() ||
+      submitting ||
+      source !== null ||
+      multiple ||
+      input === undefined
+    ) {
+      return false;
+    }
+    void guarded(async () => {
+      const confirmed = await confirmAlert({
+        title: item.label,
+        message: secretRequestPrivacyNote(item, mNow),
+        confirmTitle: mNow(msg("Save securely")),
+      });
+      if (!confirmed) return;
+      consume();
+      await send({ type: "save", values: { [input.key]: value } });
+    });
+    return true;
+  });
+  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
+  useEffect(() => {
+    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
+    const take: FillSecret = (value, consume) => fill(value, consume);
+    pendingRequests.set(requestKey, requests.add(take));
+    return () => {
+      requests.delete(take);
+      if (!requests.size) pendingRequests.delete(requestKey);
+    };
+  }, [requestKey]);
   const saveReference = () =>
     guarded(async () => {
       if (source === null) return;

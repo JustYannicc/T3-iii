@@ -57,6 +57,7 @@ describe("project files queries", () => {
     const latest = '{"nodeVersion":"22"}';
     setProjectFileQueryData(environmentId, "/repo", "convex.json", older, initial.contents);
     setProjectFileQueryData(environmentId, "/repo", "convex.json", latest, older);
+    // Nothing is saved yet, so a save still replaces the text that was read.
     expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([
       fileContentRevision(initial.contents),
     ]);
