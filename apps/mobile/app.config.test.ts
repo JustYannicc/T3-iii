@@ -6,8 +6,18 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    ...buildSettings,
+  }),
 }));
+
+const buildSettings = {
+  T3CODE_MOBILE_UPDATES_ENABLED: "1",
+  EXPO_PUBLIC_OTLP_TRACES_URL: "https://traces.example",
+  EXPO_PUBLIC_OTLP_TRACES_DATASET: "test",
+  EXPO_PUBLIC_OTLP_TRACES_TOKEN: "test",
+};
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -16,6 +26,7 @@ afterEach(() => {
 async function loadConfig(variant: string | undefined) {
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", variant);
+  for (const [key, value] of Object.entries(buildSettings)) vi.stubEnv(key, value);
   return (await import("./app.config.ts")).default;
 }
 
@@ -23,6 +34,17 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
   await expect(loadConfig(value)).rejects.toThrow(
     "APP_VARIANT must be development, preview, or production.",
   );
+});
+
+it("keeps upstream updates and trace exports off even with a configured build", async () => {
+  const config = await loadConfig("production");
+  expect(config.updates?.enabled).toBe(false);
+  expect(config.updates?.url).toBeUndefined();
+  expect(config.extra?.observability).toEqual({
+    tracesUrl: null,
+    tracesDataset: null,
+    tracesToken: null,
+  });
 });
 
 it.each([
