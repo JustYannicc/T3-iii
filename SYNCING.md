@@ -23,8 +23,13 @@ T3-iii follows [pingdotgg/t3code](https://github.com/pingdotgg/t3code) `main` th
    git fetch origin
    git fetch upstream main
    git switch -c sync/upstream-<short-sha> origin/main
+   node apps/server/scripts/check-nightly-migrations.ts
    git merge --no-ff <upstream-sha>
    ```
+
+   Run the migration check with the pinned Node version after installing workspace dependencies. It compares the working tree’s registered migration IDs and names with the newest upstream nightly tag, without opening a database. A nonzero exit means the fork is behind, the histories disagree, or the comparison failed. Check the first difference before choosing the sync commit. If the tag is missing locally, fetch it from upstream and rerun the check.
+
+   Run it again after merging. If a newer nightly appeared during the sync, report the gap and keep that update separate. Never open a newer database with an older build. Restore a saved copy from before the upgrade to roll back.
 
    Commit as your public GitHub handle and noreply address. Put downstream docs or fixes in separate commits after the merge.
 
