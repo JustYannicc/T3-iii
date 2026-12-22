@@ -37,7 +37,7 @@ describe("toolActivity", () => {
     const command = (summary: string) => ({ source: { kind: "command" as const }, summary });
 
     for (const summary of [
-      'Command "npm test" and command "npm run lint" finished',
+      'Command "npm test" and command "npm run lint…" finished',
       'Command "npm test" failed (exit 1) and command "npm run lint" finished',
       'Command "a" failed (exit 1), command was stopped (exit -15) and command "c" finished',
     ]) {
@@ -61,6 +61,7 @@ describe("toolActivity", () => {
     expect(commandNotificationLabel(counted(1))?.suffix).toBe('" finished');
     expect(truncatedCommandNotificationPrefix(counted(1))).toBe('alpha" and command "beta');
     expect(commandNotificationLabel(counted(2))).toBeUndefined();
+    expect(truncatedCommandNotificationPrefix(counted(2))).toBeUndefined();
   });
 
   it("maps OpenCode 2 single-file patch statuses and leaves multi-file changes undefined", () => {
