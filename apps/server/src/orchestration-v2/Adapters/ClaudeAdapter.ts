@@ -7101,6 +7101,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             {
               readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
               readonly task: OrchestrationV2PendingBackgroundTask;
+              readonly noticeOrdinal: number;
               // The notice's run id, which the wake turn answering it names as its origin.runId.
               readonly runId?: string;
             }
@@ -7166,8 +7167,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const pendingSubagentFramesByToolUseId = yield* Ref.make(
           new Map<string, ReadonlyArray<SDKMessage>>(),
         );
-        // A gateway's relative reset counts from the result's arrival, not its replay.
-        const bufferedResultArrivals = new WeakMap<SDKMessage, DateTime.Utc>();
+        // A buffered result can only answer notices already held when it arrived.
+        // Arrival times can tie, so use the clock only for gateway reset calculations.
+        let lastNoticeOrdinal = 0;
+        const bufferedResultArrivals = new WeakMap<
+          SDKMessage,
+          { readonly at: DateTime.Utc; readonly lastNoticeOrdinal: number }
+        >();
         // A continuation can replay a wake on a later query; only the query that wrote it can finish it.
         const bufferedWakeSources = new WeakMap<SDKMessage, ClaudeAgentSdkQuerySession>();
         const wakeBuffers = yield* Ref.make(
@@ -8134,7 +8140,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A task-notification result answers only the held notice of its run; one naming no run
           // (a Monitor event) answers only notices from a CLI that reports no run ids.
           const wake = isClaudeTaskNotificationOriginResult(answered) ? answered.origin : undefined;
+          const through =
+            bufferedResultArrivals.get(answered)?.lastNoticeOrdinal ?? lastNoticeOrdinal;
           const released = [...held.entries()].flatMap(([taskId, entry]) =>
+            entry.noticeOrdinal <= through &&
             entry.providerTurnId !== skipTurnId &&
             (wake === undefined || entry.runId === wake.runId)
               ? [taskId]
@@ -12138,7 +12147,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
           }
           if (message.type === "result") {
-            bufferedResultArrivals.set(message, yield* DateTime.now);
+            bufferedResultArrivals.set(message, { at: yield* DateTime.now, lastNoticeOrdinal });
           }
           bufferedWakeSources.set(message, wakeInput.source);
           if (isClaudeRootTurnFrame(message)) {
@@ -12623,6 +12632,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               held.set(notifiedTask.taskId, {
                 providerTurnId: turn.providerTurnId,
                 task: notifiedTask,
+                noticeOrdinal: ++lastNoticeOrdinal,
                 ...(message.run_id === undefined ? {} : { runId: message.run_id }),
               });
             }
@@ -14406,7 +14416,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   })
                 : providerFailureFromResult(
                     message,
-                    bufferedResultArrivals.get(message) ?? completedAt,
+                    bufferedResultArrivals.get(message)?.at ?? completedAt,
                     failureHint,
                     usageLimited,
                   );
