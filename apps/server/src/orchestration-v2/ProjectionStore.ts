@@ -463,6 +463,7 @@ const HANDOFF_HISTORY_ITEM_TYPES_LIST = `(${HANDOFF_HISTORY_ITEM_TYPES.map((type
 const HANDOFF_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
   "command_execution",
   "dynamic_tool",
+  "file_search",
   "web_search",
   "file_change",
 ] satisfies ReadonlyArray<(typeof HANDOFF_HISTORY_ITEM_TYPES)[number]>);

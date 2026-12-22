@@ -155,6 +155,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
   it.effect("reads only the newest tool items of a long history for the new provider", () => {
     const t1 = Thread.ref("long-history-switch");
+    const perType = 300;
     const command = (index: number) =>
       Provider.commandItem(t1, {
         id: `command-${index}`,
@@ -163,7 +164,17 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       });
     return story(
       Story.runningTurn(t1, "run every step"),
-      ...Array.from({ length: 300 }, (_, index) => Story.emit(command(index))),
+      ...Array.from({ length: perType }, (_, index) =>
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: `search-${index}`,
+            type: "file_search",
+            status: "completed",
+            results: [{ fileName: "code.ts", preview: "search result" }],
+          }),
+        ),
+      ),
+      ...Array.from({ length: perType }, (_, index) => Story.emit(command(index))),
       Story.emit(Provider.assistantMessage(t1, "All steps passed")),
       Story.emit(Provider.turnCompleted(t1)),
       Story.when(Thread.switchProvider(t1, claudeModel)),
@@ -178,8 +189,9 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         const history = contextHandoffs.at(-1)?.history;
         assert.isDefined(history);
         // Every item is still accounted for; the unread ones are covered by their run, not by ID.
-        assert.equal(history.messages.length + history.omittedItems, 302);
-        assert.equal(history.omittedItems - (history.omittedItemIds?.length ?? 0), 300 - 256);
+        assert.equal(history.messages.length + history.omittedItems, 2 * perType + 2);
+        const unread = history.omittedItems - (history.omittedItemIds?.length ?? 0);
+        assert.equal(unread, 2 * (perType - 256));
         assert.deepEqual(
           history.omittedRuns?.map((run) => run.runId),
           [runs[0]!.id],
