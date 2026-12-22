@@ -25,14 +25,11 @@ export function folderDropTarget(input: {
    */
   trustSavedLoopback?: boolean;
 }): FolderDropTarget {
-  if (
-    !input.localEnvironmentDisabled &&
-    input.primaryEnvironmentId !== null &&
-    input.environmentId === input.primaryEnvironmentId
-  ) {
+  // A saved loopback address can forward to another machine. The viewer never shares a disk.
+  if (!input.isDesktopRenderer || input.localEnvironmentDisabled) return "remote";
+  if (input.primaryEnvironmentId !== null && input.environmentId === input.primaryEnvironmentId) {
     return input.primaryRunsInWsl ? { wslBackendId: PRIMARY_LOCAL_ENVIRONMENT_ID } : "local";
   }
-  if (!input.isDesktopRenderer) return "remote";
   if (input.connection !== null) {
     const backendId = desktopLocalBackendId(input.connection.target);
     if (backendId?.startsWith("wsl:")) return { wslBackendId: backendId };

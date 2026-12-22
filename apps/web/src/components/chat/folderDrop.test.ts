@@ -10,8 +10,8 @@ const savedServer = (httpBaseUrl: string, connectionId = "saved-1") => ({
   target: new BearerConnectionTarget({ ...base, connectionId }),
   httpBaseUrl,
 });
-const thinClient = {
-  localEnvironmentDisabled: true,
+const desktop = {
+  localEnvironmentDisabled: false,
   environmentId,
   primaryEnvironmentId: null,
   isDesktopRenderer: true,
@@ -21,10 +21,19 @@ const thinClient = {
 describe("folderDropTarget", () => {
   it.each([
     [
+      "a viewer with a matching saved host and a loopback forward",
+      {
+        ...desktop,
+        localEnvironmentDisabled: true,
+        hostEnvironmentId: environmentId,
+        connection: savedServer("http://127.0.0.1:3773"),
+      },
+      "remote",
+    ],
+    [
       "the bundled primary",
       {
-        ...thinClient,
-        localEnvironmentDisabled: false,
+        ...desktop,
         primaryEnvironmentId: environmentId,
         connection: null,
       },
@@ -33,8 +42,7 @@ describe("folderDropTarget", () => {
     [
       "the bundled primary running in WSL",
       {
-        ...thinClient,
-        localEnvironmentDisabled: false,
+        ...desktop,
         primaryEnvironmentId: environmentId,
         primaryRunsInWsl: true,
         connection: null,
@@ -43,13 +51,13 @@ describe("folderDropTarget", () => {
     ],
     [
       "a saved loopback server on desktop",
-      { ...thinClient, connection: savedServer("http://127.0.0.1:3773") },
+      { ...desktop, connection: savedServer("http://127.0.0.1:3773") },
       "local",
     ],
     [
       "a saved loopback server when an upload would work instead",
       {
-        ...thinClient,
+        ...desktop,
         trustSavedLoopback: false,
         connection: savedServer("http://127.0.0.1:3773"),
       },
@@ -57,23 +65,23 @@ describe("folderDropTarget", () => {
     ],
     [
       "a saved LAN server",
-      { ...thinClient, connection: savedServer("http://192.168.1.20:3773") },
+      { ...desktop, connection: savedServer("http://192.168.1.20:3773") },
       "remote",
     ],
     [
       "a saved loopback server in a browser",
-      { ...thinClient, isDesktopRenderer: false, connection: savedServer("http://localhost:3773") },
+      { ...desktop, isDesktopRenderer: false, connection: savedServer("http://localhost:3773") },
       "remote",
     ],
     [
       "a desktop WSL backend",
-      { ...thinClient, connection: savedServer("http://127.0.0.1:3774", "local:wsl:Ubuntu") },
+      { ...desktop, connection: savedServer("http://127.0.0.1:3774", "local:wsl:Ubuntu") },
       { wslBackendId: "wsl:Ubuntu" },
     ],
     [
       "a saved LAN server matching the host environment id",
       {
-        ...thinClient,
+        ...desktop,
         hostEnvironmentId: environmentId,
         connection: savedServer("http://192.168.1.20:3773"),
       },
@@ -82,7 +90,7 @@ describe("folderDropTarget", () => {
     [
       "an SSH forward on loopback",
       {
-        ...thinClient,
+        ...desktop,
         connection: {
           target: new SshConnectionTarget({ ...base, connectionId: "ssh-1" }),
           httpBaseUrl: "http://127.0.0.1:41000",

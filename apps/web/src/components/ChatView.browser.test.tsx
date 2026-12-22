@@ -22,9 +22,10 @@ import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -114,7 +115,9 @@ function holdRpc<Input>(method: string, end: Effect.Effect<never, Error>) {
   return { calls, release, [Symbol.dispose]: () => answer[Symbol.dispose]() };
 }
 
-// The socket is the only fake layer.
+vi.mock(import("~/localEnvironment"), { spy: true });
+
+// The socket is the only fake connection layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
@@ -1085,6 +1088,11 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
 });
 
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
+  // This upstream scenario needs a bundled backend, which the viewer always disables.
+  vi.mocked(isLocalEnvironmentDisabled).mockReturnValue(false);
+  onTestFinished(() => {
+    vi.mocked(isLocalEnvironmentDisabled).mockReset();
+  });
   const thread = threadWithHistory("oversized-local-paste", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
@@ -1209,26 +1217,29 @@ it("pastes oversized local files as path chips in full access and keeps the limi
       .toBeVisible();
   }
 
-  // Outside full access, the same local file still hits the attachment size limit error.
-  await act(() => {
-    useComposerDraftStore.getState().clearComposerContent(threadRef);
-    useComposerDraftStore.getState().setRuntimeMode(threadRef, "approval-required");
-  });
-  {
+  // Even in full access, a paired host cannot use the viewer's local path.
+  for (const mode of ["approval-required", "full-access"] as const) {
+    if (mode === "full-access") vi.mocked(isLocalEnvironmentDisabled).mockReset();
+    await act(() => {
+      useComposerDraftStore.getState().clearComposerContent(threadRef);
+      useComposerDraftStore.getState().setRuntimeMode(threadRef, mode);
+    });
+    const getPathForFile = vi.fn((file: File) => `/tmp/${file.name}`);
     using _bridge = stubGlobal("desktopBridge", {
       getLocalEnvironmentEnabled: () => true,
       getLocalEnvironmentBootstraps: () => [],
-      getPathForFile: (file: File) => `/tmp/${file.name}`,
+      getPathForFile,
       getWindowZoomFactor: () => 1,
     });
     await act(() => {
       dispatchFilePaste([archive]);
     });
+    await expect.element(page.getByText(/exceeds the .* attachment limit\./)).toBeVisible();
+    expect(getPathForFile).not.toHaveBeenCalled();
+    await expect
+      .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
+      .not.toBeInTheDocument();
   }
-  await expect.element(page.getByText(/exceeds the .* attachment limit\./)).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
-    .not.toBeInTheDocument();
 });
 
 it("opening the right panel keeps the chat on screen", async () => {
