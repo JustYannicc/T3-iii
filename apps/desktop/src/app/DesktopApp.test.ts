@@ -217,7 +217,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {}),
           Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {}),
           Layer.mock(DesktopCliCommand.DesktopCliCommand, {
-            installOnFirstLaunch: stub.localEnvironmentEnabled ? Effect.void : stub.record("install"),
+            installOnFirstLaunch: stub.localEnvironmentEnabled
+              ? Effect.void
+              : stub.record("install"),
           }),
           Layer.mock(DesktopClientSettings.DesktopClientSettings, {}),
           Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
@@ -347,57 +349,55 @@ it.effect.each([false])(
     }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
 
-it.effect(
-  "opens the viewer without installing t3 or replacing an existing launcher",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
-      const launcher = DesktopCliShim.launcherPath({
+it.effect("opens the viewer without installing t3 or replacing an existing launcher", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
+    const launcher = DesktopCliShim.launcherPath({
+      path,
+      baseDir,
+      platform: "linux",
+    } as DesktopEnvironment.DesktopEnvironment["Service"]);
+    const removedAppImage = path.join(baseDir, "T3-Code-0.1.6-x86_64.AppImage");
+    const updatedAppImage = path.join(baseDir, "T3-Code-0.1.7-x86_64.AppImage");
+    yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+    const existing = DesktopCliShim.renderCliShim({
+      target: { kind: "appimage", appImage: removedAppImage, executableName: "t3code" },
+      shimPath: launcher,
+      t3Home: baseDir,
+    });
+    yield* fs.writeFileString(launcher, existing);
+    yield* fs.writeFileString(updatedAppImage, "", { mode: 0o755 });
+    const windowStarted = yield* Deferred.make<void>();
+    const activationStarted = yield* Deferred.make<void>();
+    const events: Array<string> = [];
+
+    const app = yield* runStubbedDesktop({
+      localEnvironmentEnabled: false,
+      activationStarted,
+      environment: {
         path,
         baseDir,
-        platform: "linux",
-      } as DesktopEnvironment.DesktopEnvironment["Service"]);
-      const removedAppImage = path.join(baseDir, "T3-Code-0.1.6-x86_64.AppImage");
-      const updatedAppImage = path.join(baseDir, "T3-Code-0.1.7-x86_64.AppImage");
-      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
-      const existing = DesktopCliShim.renderCliShim({
-        target: { kind: "appimage", appImage: removedAppImage, executableName: "t3code" },
-        shimPath: launcher,
-        t3Home: baseDir,
-      });
-      yield* fs.writeFileString(launcher, existing);
-      yield* fs.writeFileString(updatedAppImage, "", { mode: 0o755 });
-      const windowStarted = yield* Deferred.make<void>();
-      const activationStarted = yield* Deferred.make<void>();
-      const events: Array<string> = [];
+        serverRoot: path.join(baseDir, "resources", "app.asar"),
+        appImagePath: Option.some(updatedAppImage),
+      },
+      fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
+      record: (event) => Effect.sync(() => events.push(event)),
+      windowStarted,
+      registerLinuxUrlHandler: Effect.void,
+    });
+    yield* Deferred.await(windowStarted);
+    yield* (yield* DesktopShutdown.DesktopShutdown).request;
+    yield* Fiber.join(app);
 
-      const app = yield* runStubbedDesktop({
-        localEnvironmentEnabled: false,
-        activationStarted,
-        environment: {
-          path,
-          baseDir,
-          serverRoot: path.join(baseDir, "resources", "app.asar"),
-          appImagePath: Option.some(updatedAppImage),
-        },
-        fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
-        record: (event) => Effect.sync(() => events.push(event)),
-        windowStarted,
-        registerLinuxUrlHandler: Effect.void,
-      });
-      yield* Deferred.await(windowStarted);
-      yield* (yield* DesktopShutdown.DesktopShutdown).request;
-      yield* Fiber.join(app);
-
-      assert.equal(yield* fs.readFileString(launcher), existing);
-      assert.notInclude(events, "install", "startup tried to install the t3 command");
-      assert.isTrue(
-        yield* Deferred.isDone(activationStarted),
-        "startup left the t3 <dir> control socket closed",
-      );
-      assert.notInclude(events, "backend", "startup launched a local backend");
-      assert.notInclude(events, "token", "startup minted a local backend token");
-    }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+    assert.equal(yield* fs.readFileString(launcher), existing);
+    assert.notInclude(events, "install", "startup tried to install the t3 command");
+    assert.isTrue(
+      yield* Deferred.isDone(activationStarted),
+      "startup left the t3 <dir> control socket closed",
+    );
+    assert.notInclude(events, "backend", "startup launched a local backend");
+    assert.notInclude(events, "token", "startup minted a local backend token");
+  }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );
