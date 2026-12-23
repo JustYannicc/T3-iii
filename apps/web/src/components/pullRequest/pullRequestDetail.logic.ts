@@ -11,6 +11,8 @@ import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import {
   allowedPullRequestUpdateMethods,
@@ -1696,6 +1698,16 @@ export function readableFailure(failure: unknown, hint: string): string {
   const last = detail.charCodeAt(end - 1);
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
   return `${detail.slice(0, end).trimEnd()}…`;
+}
+
+export function commentFailureDescription(
+  result: AsyncResult.Failure<unknown, unknown>,
+  m: M,
+): string {
+  // A dropped socket's own message is internal text such as "SocketCloseError: 1006".
+  return isLostTransportCause(result.cause)
+    ? m(msg("The connection dropped before this finished."))
+    : readableFailure(squashAtomCommandFailure(result), m(msg("Try again.")));
 }
 
 const isGitCommandError = Schema.is(GitCommandError);

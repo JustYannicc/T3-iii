@@ -16,7 +16,7 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { trimCommentBody } from "./pullRequestDetail.logic";
+import { commentFailureDescription, trimCommentBody } from "./pullRequestDetail.logic";
 import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
@@ -112,9 +112,11 @@ export function PullRequestCommentForm({
     });
     if (result._tag === "Failure") {
       setSubmitting(null);
+      const messages = await getMessages();
       toastManager.add({
         type: "error",
-        title: (await getMessages())(msg("Could not post the comment")),
+        title: messages(msg("Could not post the comment")),
+        description: commentFailureDescription(result, messages),
       });
       return;
     }

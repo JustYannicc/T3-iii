@@ -159,6 +159,7 @@ import {
   pullRequestHandoffLabels,
   PULL_REQUEST_MERGE_METHOD_LABELS,
   checkoutFailureDescription,
+  commentFailureDescription,
   mergeHeadPin,
   seenPullRequestHead,
   readableFailure,
@@ -1083,7 +1084,11 @@ export function PullRequestDetailPanel({
     });
     if (commentResult._tag === "Failure") {
       setPendingAction(null);
-      toastManager.add({ type: "error", title: resolve(msg("Could not post the comment")) });
+      toastManager.add({
+        type: "error",
+        title: resolve(msg("Could not post the comment")),
+        description: commentFailureDescription(commentResult, resolve),
+      });
       return { commentPosted: false };
     }
     const actionSucceeded = await finishAction(action);
